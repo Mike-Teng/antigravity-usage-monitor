@@ -1,0 +1,128 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 2.1.0)"
+        required: false
+        default: "2.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run extension unit & syntax tests (GNOME 42-48)
+        run: node tests/test_extension.mjs
+
+      - name: Determine package version
+        id: meta
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            RAW_VER="${GITHUB_REF_NAME}"
+          else
+            RAW_VER="${INPUT_VERSION:-2.1.0}"
+          fi
+          VER="${RAW_VER#v}"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "deb_file=dist/ubuntu-antigravity-usage_${VER}_all.deb" >> "$GITHUB_OUTPUT"
+
+      - name: Build .deb package
+        run: |
+          chmod +x packaging/build_deb.sh
+          ./packaging/build_deb.sh "${{ steps.meta.outputs.version }}"
+
+      - name: Inspect .deb package
+        run: |
+          dpkg-deb --info "${{ steps.meta.outputs.deb_file }}"
+          dpkg-deb --contents "${{ steps.meta.outputs.deb_file }}"
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-antigravity-usage-deb
+          path: ${{ steps.meta.outputs.deb_file }}
+          if-no-files-found: error
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Swift unit tests
+        working-directory: macos
+        run: swift test -v
+
+      - name: Determine package version
+        id: meta
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            RAW_VER="${GITHUB_REF_NAME}"
+          else
+            RAW_VER="${INPUT_VERSION:-2.1.0}"
+          fi
+          VER="${RAW_VER#v}"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "dmg_file=dist/AntigravityUsage_${VER}_macos.dmg" >> "$GITHUB_OUTPUT"
+
+      - name: Build macOS .app & .dmg
+        run: |
+          chmod +x macos/packaging/build_dmg.sh
+          ./macos/packaging/build_dmg.sh "${{ steps.meta.outputs.version }}"
+
+      - name: Verify app signature and DMG
+        run: |
+          codesign --verify --deep --strict dist/AntigravityUsage.app
+          hdiutil verify "${{ steps.meta.outputs.dmg_file }}"
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntigravityUsage-macos-dmg
+          path: ${{ steps.meta.outputs.dmg_file }}
+          if-no-files-found: error
+
+  publish-release:
+    runs-on: ubuntu-latest
+    needs: [build-ubuntu, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Download Ubuntu .deb artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ubuntu-antigravity-usage-deb
+          path: release-assets
+
+      - name: Download macOS .dmg artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: AntigravityUsage-macos-dmg
+          path: release-assets
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

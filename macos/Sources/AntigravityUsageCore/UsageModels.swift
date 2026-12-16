@@ -106,4 +106,35 @@ public struct UsageSnapshot: Sendable, Equatable {
     public var isOK: Bool {
         error == nil
     }
+
+    public var primaryGroup: ModelGroupUsage? {
+        UsageParser.filterGroups(groups, onlyGemini: true).first ?? groups.first
+    }
+
+    public var menuBarTitle: String {
+        guard isOK else { return "AGY !" }
+        guard let group = primaryGroup else { return "AGY" }
+
+        let fiveH = group.buckets.first { $0.label == "5h" }
+        let weekly = group.buckets.first { $0.label == "Weekly" }
+
+        switch (fiveH, weekly) {
+        case let (f?, w?):
+            return "\(Int(round(f.remainingPercent)))% · \(Int(round(w.remainingPercent)))%"
+        case let (f?, nil):
+            return "5h \(Int(round(f.remainingPercent)))%"
+        case let (nil, w?):
+            return "W \(Int(round(w.remainingPercent)))%"
+        default:
+            return "AGY"
+        }
+    }
+
+    public var primarySeverity: UsageSeverity {
+        guard isOK else { return .warn }
+        let severities = primaryGroup?.buckets.map(\.severity) ?? []
+        if severities.contains(.crit) { return .crit }
+        if severities.contains(.warn) { return .warn }
+        return .ok
+    }
 }

@@ -3,7 +3,7 @@ set -euo pipefail
 
 MACOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT_DIR="$(cd "${MACOS_DIR}/.." && pwd)"
-RAW_VERSION="${1:-1.0.0}"
+RAW_VERSION="${1:-2.1.0}"
 VERSION="${RAW_VERSION#v}"
 
 APP_NAME="AntigravityUsage"
@@ -23,21 +23,20 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 chmod +x "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 
-# Convert shared SVG icon to .icns if macOS tools are available
-ICON_SVG="${ROOT_DIR}/assets/icon.svg"
-if [[ -f "${ICON_SVG}" ]] && command -v qlmanage >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+# Generate native macOS HIG icon (824x824 squircle centered on 1024x1024 transparent canvas)
+ICON_RENDERER="${MACOS_DIR}/packaging/render_icon.swift"
+if [[ -f "${ICON_RENDERER}" ]] && command -v swift >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
     TMP_ICON_DIR="$(mktemp -d)"
     ICONSET_DIR="${TMP_ICON_DIR}/AppIcon.iconset"
     mkdir -p "${ICONSET_DIR}"
-    qlmanage -t -s 1024 -o "${TMP_ICON_DIR}" "${ICON_SVG}" >/dev/null 2>&1 || true
-    BASE_PNG="${TMP_ICON_DIR}/icon.svg.png"
-    if [[ -f "${BASE_PNG}" ]]; then
-        for size in 16 32 128 256 512; do
-            sips -z "${size}" "${size}" "${BASE_PNG}" --out "${ICONSET_DIR}/icon_${size}x${size}.png" >/dev/null
-            dbl=$((size * 2))
-            sips -z "${dbl}" "${dbl}" "${BASE_PNG}" --out "${ICONSET_DIR}/icon_${size}x${size}@2x.png" >/dev/null
-        done
-        iconutil -c icns "${ICONSET_DIR}" -o "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" || true
+    if swift "${ICON_RENDERER}" "${ICONSET_DIR}"; then
+        if iconutil -c icns "${ICONSET_DIR}" -o "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"; then
+            echo "Generated AppIcon.icns via render_icon.swift"
+        else
+            echo "Warning: iconutil failed to generate AppIcon.icns"
+        fi
+    else
+        echo "Warning: render_icon.swift failed; skipping AppIcon.icns"
     fi
     rm -rf "${TMP_ICON_DIR}"
 fi
@@ -74,6 +73,11 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+# Ad-hoc sign the app bundle so Apple Silicon runs it cleanly
+if command -v codesign >/dev/null 2>&1; then
+    codesign --force --deep --sign - "${APP_BUNDLE}"
+fi
 
 # Package .dmg with /Applications symlink for drag-and-drop install
 DMG_STAGE="$(mktemp -d)"

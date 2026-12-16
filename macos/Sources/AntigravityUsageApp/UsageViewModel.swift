@@ -56,36 +56,15 @@ final class UsageViewModel: ObservableObject {
 
     /// Compact summary shown directly in the macOS Menu Bar.
     var menuBarTitle: String {
-        guard let snapshot else { return "AGY …" }
-        guard snapshot.isOK else { return "AGY !" }
-
-        let primaryGroup = UsageParser.filterGroups(snapshot.groups, onlyGemini: true).first
-            ?? snapshot.groups.first
-        guard let group = primaryGroup else { return "AGY" }
-
-        let fiveH = group.buckets.first { $0.label == "5h" }
-        let weekly = group.buckets.first { $0.label == "Weekly" }
-
-        switch (fiveH, weekly) {
-        case let (f?, w?):
-            return "\(Int(round(f.remainingPercent)))% · \(Int(round(w.remainingPercent)))%"
-        case let (f?, nil):
-            return "5h \(Int(round(f.remainingPercent)))%"
-        case let (nil, w?):
-            return "W \(Int(round(w.remainingPercent)))%"
-        default:
-            return "AGY"
-        }
+        snapshot?.menuBarTitle ?? "AGY …"
     }
 
     var menuBarSeverity: UsageSeverity {
-        guard let snapshot, snapshot.isOK else { return .warn }
-        let primaryGroup = UsageParser.filterGroups(snapshot.groups, onlyGemini: true).first
-            ?? snapshot.groups.first
-        let severities = primaryGroup?.buckets.map(\.severity) ?? []
-        if severities.contains(.crit) { return .crit }
-        if severities.contains(.warn) { return .warn }
-        return .ok
+        snapshot?.primarySeverity ?? .ok
+    }
+
+    var isBundledApp: Bool {
+        Bundle.main.bundlePath.hasSuffix(".app")
     }
 
     var lastUpdatedText: String {
@@ -99,8 +78,19 @@ final class UsageViewModel: ObservableObject {
         onlyGemini.toggle()
     }
 
+    func syncLaunchAtLoginStatus() {
+        guard isBundledApp, #available(macOS 13.0, *) else {
+            launchAtLogin = false
+            return
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
     func setLaunchAtLogin(_ enabled: Bool) {
-        guard #available(macOS 13.0, *) else { return }
+        guard isBundledApp, #available(macOS 13.0, *) else {
+            launchAtLogin = false
+            return
+        }
         do {
             if enabled {
                 try SMAppService.mainApp.register()

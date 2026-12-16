@@ -130,4 +130,151 @@ final class UsageParserTests: XCTestCase {
         XCTAssertTrue(snap.isDemo)
         XCTAssertGreaterThanOrEqual(snap.groups.count, 2)
     }
+
+    func testParseLiveV1532IntegerFractionAndOmittedResetTime() {
+        let now = ISO8601DateFormatter().date(from: "2026-12-16T14:29:30Z")!
+        let json = """
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {
+                      "id": "gemini-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0.6739806532859802,
+                      "reset_time": "2026-12-21T06:47:34Z"
+                    },
+                    {
+                      "id": "gemini-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 0.9275663495063782,
+                      "reset_time": "2026-12-16T18:56:10Z"
+                    }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {
+                      "id": "3p-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 1
+                    },
+                    {
+                      "id": "3p-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """
+
+        let snap = UsageParser.parsePayload(data: Data(json.utf8), fetchedAt: now)
+        XCTAssertTrue(snap.isOK)
+        XCTAssertEqual(snap.groups.count, 2)
+        XCTAssertEqual(snap.menuBarTitle, "93% · 67%")
+        XCTAssertEqual(snap.primarySeverity, .ok)
+
+        let claude = snap.groups[1]
+        XCTAssertEqual(claude.buckets.map(\.label), ["5h", "Weekly"])
+        XCTAssertEqual(claude.buckets[0].remainingPercent, 100.0, accuracy: 0.01)
+        XCTAssertEqual(claude.buckets[0].formatCountdown(now: now), "--")
+        XCTAssertEqual(claude.buckets[1].remainingPercent, 100.0, accuracy: 0.01)
+        XCTAssertEqual(claude.buckets[1].formatCountdown(now: now), "--")
+    }
+
+    func testSeverityBoundaryThresholds() {
+        XCTAssertEqual(UsageBucket(id: "a", label: "5h", remainingFraction: 0.41).severity, .ok)
+        XCTAssertEqual(UsageBucket(id: "b", label: "5h", remainingFraction: 0.40).severity, .warn)
+        XCTAssertEqual(UsageBucket(id: "c", label: "5h", remainingFraction: 0.16).severity, .warn)
+        XCTAssertEqual(UsageBucket(id: "d", label: "5h", remainingFraction: 0.15).severity, .crit)
+        XCTAssertEqual(UsageBucket(id: "e", label: "5h", remainingFraction: 0.0).severity, .crit)
+    }
+
+    func testParseJSONSurroundedByLogLines() {
+        let noisyOutput = """
+        I1216 22:29:35 Starting language server process
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"id":"gemini","name":"Gemini Models","buckets":[{"id":"5h","window":"5h","remaining_fraction":0.75}]}]}}}
+        W1216 22:29:36 Cleanup complete
+        """
+        let snap = UsageParser.parsePayload(data: Data(noisyOutput.utf8))
+        XCTAssertTrue(snap.isOK)
+        XCTAssertEqual(snap.groups.count, 1)
+        XCTAssertEqual(snap.menuBarTitle, "5h 75%")
+    }
+
+    func testMalformedJSONAndEmptyGroupsErrors() {
+        let malformed = UsageParser.parsePayload(data: Data("not-json-at-all".utf8))
+        XCTAssertFalse(malformed.isOK)
+        XCTAssertEqual(malformed.error, "Failed to parse JSON from agy")
+
+        let emptyGroups = """
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}
+        """
+        let emptySnap = UsageParser.parsePayload(data: Data(emptyGroups.utf8))
+        XCTAssertFalse(emptySnap.isOK)
+        XCTAssertEqual(emptySnap.error, "No quota data returned for this account")
+
+        let boolFraction = """
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"id":"gemini","name":"Gemini Models","buckets":[{"id":"5h","window":"5h","remaining_fraction":true}]}]}}}
+        """
+        let boolSnap = UsageParser.parsePayload(data: Data(boolFraction.utf8))
+        XCTAssertFalse(boolSnap.isOK)
+    }
+
+    func testSnapshotMenuBarTitleAndPrimarySeverity() {
+        let errorSnap = UsageSnapshot(error: "Auth required")
+        XCTAssertEqual(errorSnap.menuBarTitle, "AGY !")
+        XCTAssertEqual(errorSnap.primarySeverity, .warn)
+
+        let emptySnap = UsageSnapshot(groups: [])
+        XCTAssertEqual(emptySnap.menuBarTitle, "AGY")
+        XCTAssertEqual(emptySnap.primarySeverity, .ok)
+
+        let fiveHOnly = UsageSnapshot(groups: [
+            ModelGroupUsage(
+                id: "gemini",
+                name: "Gemini Models",
+                buckets: [UsageBucket(id: "5h", label: "5h", remainingFraction: 0.35)]
+            )
+        ])
+        XCTAssertEqual(fiveHOnly.menuBarTitle, "5h 35%")
+        XCTAssertEqual(fiveHOnly.primarySeverity, .warn)
+
+        let weeklyOnly = UsageSnapshot(groups: [
+            ModelGroupUsage(
+                id: "gemini",
+                name: "Gemini Models",
+                buckets: [UsageBucket(id: "7d", label: "Weekly", remainingFraction: 0.80)]
+            )
+        ])
+        XCTAssertEqual(weeklyOnly.menuBarTitle, "W 80%")
+        XCTAssertEqual(weeklyOnly.primarySeverity, .ok)
+
+        let mixedSeverity = UsageSnapshot(groups: [
+            ModelGroupUsage(
+                id: "gemini",
+                name: "Gemini Models",
+                buckets: [
+                    UsageBucket(id: "5h", label: "5h", remainingFraction: 0.90),
+                    UsageBucket(id: "7d", label: "Weekly", remainingFraction: 0.12)
+                ]
+            )
+        ])
+        XCTAssertEqual(mixedSeverity.menuBarTitle, "90% · 12%")
+        XCTAssertEqual(mixedSeverity.primarySeverity, .crit)
+    }
 }

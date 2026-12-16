@@ -3,9 +3,18 @@ name: macOS SwiftUI CI
 on:
   push:
     branches:
+      - "main"
       - "feat/macos-*"
     paths:
       - "macos/**"
+      - "assets/icon.svg"
+      - ".github/workflows/macos-ci.yml"
+  pull_request:
+    branches:
+      - "main"
+    paths:
+      - "macos/**"
+      - "assets/icon.svg"
       - ".github/workflows/macos-ci.yml"
   workflow_dispatch:
 
@@ -23,10 +32,16 @@ jobs:
       - name: Build release binary & DMG
         run: |
           chmod +x macos/packaging/build_dmg.sh
-          ./macos/packaging/build_dmg.sh 1.0.0
+          ./macos/packaging/build_dmg.sh 2.1.0
+
+      - name: Verify app signature and DMG
+        run: |
+          codesign --verify --deep --strict dist/AntigravityUsage.app
+          hdiutil verify dist/AntigravityUsage_2.1.0_macos.dmg
 
       - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v4
         with:
           name: AntigravityUsage-macos-dmg
-          path: dist/*.dmg
+          path: dist/AntigravityUsage_2.1.0_macos.dmg
+          if-no-files-found: error

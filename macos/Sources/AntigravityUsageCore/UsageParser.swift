@@ -5,15 +5,24 @@ public enum UsageParser {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser.path
 
-        var candidates = [
-            "\(home)/.local/bin/agy",
-            "/opt/homebrew/bin/agy",
-            "/usr/local/bin/agy"
-        ]
+        var candidates: [String] = []
+        var seen = Set<String>()
+
+        func appendCandidate(_ path: String) {
+            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else {
+                return
+            }
+            candidates.append(trimmed)
+        }
+
+        appendCandidate("\(home)/.local/bin/agy")
+        appendCandidate("/opt/homebrew/bin/agy")
+        appendCandidate("/usr/local/bin/agy")
 
         if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
             for dir in pathEnv.split(separator: ":") {
-                candidates.append("\(dir)/agy")
+                appendCandidate("\(dir)/agy")
             }
         }
 
@@ -40,17 +49,37 @@ public enum UsageParser {
     }
 
     public static func parsePayload(data: Data, fetchedAt: Date = Date()) -> UsageSnapshot {
+        if let payload = decodeJSONObject(from: data) {
+            return parsePayload(dictionary: payload, fetchedAt: fetchedAt)
+        }
+
+        if
+            let rawText = String(data: data, encoding: .utf8),
+            let firstBrace = rawText.firstIndex(of: "{"),
+            let lastBrace = rawText.lastIndex(of: "}"),
+            firstBrace <= lastBrace
+        {
+            let slice = String(rawText[firstBrace...lastBrace])
+            if let payload = decodeJSONObject(from: Data(slice.utf8)) {
+                return parsePayload(dictionary: payload, fetchedAt: fetchedAt)
+            }
+        }
+
+        return UsageSnapshot(
+            fetchedAt: fetchedAt,
+            error: "Failed to parse JSON from agy",
+            errorHint: "Run `agy usage --json` in Terminal to inspect output"
+        )
+    }
+
+    private static func decodeJSONObject(from data: Data) -> [String: Any]? {
         guard
             let jsonObject = try? JSONSerialization.jsonObject(with: data),
             let payload = jsonObject as? [String: Any]
         else {
-            return UsageSnapshot(
-                fetchedAt: fetchedAt,
-                error: "Failed to parse JSON from agy",
-                errorHint: "Run `agy usage --json` in Terminal to inspect output"
-            )
+            return nil
         }
-        return parsePayload(dictionary: payload, fetchedAt: fetchedAt)
+        return payload
     }
 
     public static func parsePayload(dictionary payload: [String: Any], fetchedAt: Date = Date()) -> UsageSnapshot {
@@ -193,8 +222,26 @@ public enum UsageParser {
             )
         }
 
+        let ioGroup = DispatchGroup()
+        let pipeBuffer = PipeOutputBuffer()
+
+        ioGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            pipeBuffer.setStdout(data)
+            ioGroup.leave()
+        }
+
+        ioGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            pipeBuffer.setStderr(data)
+            ioGroup.leave()
+        }
+
         if doneSemaphore.wait(timeout: .now() + timeoutSeconds) == .timedOut {
             process.terminate()
+            _ = ioGroup.wait(timeout: .now() + 1)
             return UsageSnapshot(
                 fetchedAt: now,
                 error: "Request timed out (>\(Int(timeoutSeconds))s)",
@@ -202,8 +249,8 @@ public enum UsageParser {
             )
         }
 
-        let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+        _ = ioGroup.wait(timeout: .now() + 2)
+        let (stdoutData, stderrData) = pipeBuffer.snapshot()
         let stdoutText = String(data: stdoutData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let stderrText = String(data: stderrData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
@@ -299,9 +346,14 @@ public enum UsageParser {
     }
 
     private static func toDouble(_ value: Any?) -> Double? {
+        guard let value else { return nil }
+        if type(of: value) == Bool.self { return nil }
+        if let n = value as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+            return n.doubleValue
+        }
         if let d = value as? Double { return d }
         if let i = value as? Int { return Double(i) }
-        if let n = value as? NSNumber { return n.doubleValue }
         return nil
     }
 
@@ -317,5 +369,29 @@ public enum UsageParser {
         let standard = ISO8601DateFormatter()
         standard.formatOptions = [.withInternetDateTime]
         return standard.date(from: raw)
+    }
+}
+
+private final class PipeOutputBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stdoutData = Data()
+    private var stderrData = Data()
+
+    func setStdout(_ data: Data) {
+        lock.lock()
+        stdoutData = data
+        lock.unlock()
+    }
+
+    func setStderr(_ data: Data) {
+        lock.lock()
+        stderrData = data
+        lock.unlock()
+    }
+
+    func snapshot() -> (Data, Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (stdoutData, stderrData)
     }
 }

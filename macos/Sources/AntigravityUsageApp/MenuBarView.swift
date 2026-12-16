@@ -5,6 +5,10 @@ import SwiftUI
 struct MenuBarView: View {
     @ObservedObject var viewModel: UsageViewModel
 
+    @State private var isHoveringFilter = false
+    @State private var isHoveringRefresh = false
+    @State private var isHoveringQuit = false
+
     private let cardBackground = Color(red: 24 / 255, green: 26 / 255, blue: 32 / 255)
     private let groupBackground = Color.white.opacity(0.05)
 
@@ -18,10 +22,16 @@ struct MenuBarView: View {
         .frame(width: 320)
         .background(cardBackground)
         .preferredColorScheme(.dark)
+        .onAppear {
+            viewModel.syncLaunchAtLoginStatus()
+        }
     }
 
     private var headerView: some View {
         HStack(spacing: 6) {
+            AntigravityLogoView()
+                .frame(width: 16, height: 16)
+
             Text("Antigravity")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundColor(Color(red: 243 / 255, green: 246 / 255, blue: 251 / 255))
@@ -41,26 +51,39 @@ struct MenuBarView: View {
             Button(action: viewModel.toggleFilter) {
                 Text(viewModel.onlyGemini ? "Gemini" : "All")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(Color(red: 203 / 255, green: 213 / 255, blue: 225 / 255))
+                    .foregroundColor(
+                        isHoveringFilter
+                            ? .white
+                            : Color(red: 203 / 255, green: 213 / 255, blue: 225 / 255)
+                    )
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.08))
+                    .background(Color.white.opacity(isHoveringFilter ? 0.16 : 0.08))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             .buttonStyle(.plain)
+            .onHover { isHoveringFilter = $0 }
             .help("Toggle: Gemini only / All models")
 
             Button(action: viewModel.refresh) {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255))
+                    .foregroundColor(
+                        isHoveringRefresh && !viewModel.isLoading
+                            ? .white
+                            : Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255)
+                    )
+                    .opacity(viewModel.isLoading ? 0.45 : 1.0)
+                    .rotationEffect(.degrees(viewModel.isLoading ? 180 : 0))
+                    .animation(.easeInOut(duration: 0.35), value: viewModel.isLoading)
                     .frame(width: 22, height: 22)
-                    .background(Color.white.opacity(0.06))
+                    .background(Color.white.opacity(isHoveringRefresh && !viewModel.isLoading ? 0.16 : 0.06))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             .buttonStyle(.plain)
+            .onHover { isHoveringRefresh = $0 }
             .disabled(viewModel.isLoading)
-            .help("Refresh now")
+            .help(viewModel.isLoading ? "Refreshing…" : "Refresh now")
         }
     }
 
@@ -125,6 +148,12 @@ struct MenuBarView: View {
             .toggleStyle(.checkbox)
             .font(.system(size: 10))
             .foregroundColor(Color(red: 139 / 255, green: 149 / 255, blue: 165 / 255))
+            .disabled(!viewModel.isBundledApp)
+            .help(
+                viewModel.isBundledApp
+                    ? "Start Antigravity Usage automatically when you log in"
+                    : "Available when running from AntigravityUsage.app"
+            )
 
             Spacer()
 
@@ -137,7 +166,12 @@ struct MenuBarView: View {
             }
             .buttonStyle(.plain)
             .font(.system(size: 10, weight: .semibold))
-            .foregroundColor(Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255))
+            .foregroundColor(
+                isHoveringQuit
+                    ? .white
+                    : Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255)
+            )
+            .onHover { isHoveringQuit = $0 }
         }
         .padding(.top, 2)
     }
@@ -196,7 +230,11 @@ private struct BucketRowView: View {
                         .fill(Color.white.opacity(0.10))
                     Capsule()
                         .fill(tintColor)
-                        .frame(width: max(4, geo.size.width * bucket.remainingFraction))
+                        .frame(
+                            width: bucket.remainingFraction > 0
+                                ? max(4, geo.size.width * bucket.remainingFraction)
+                                : 0
+                        )
                 }
             }
             .frame(height: 7)
@@ -217,6 +255,72 @@ private struct BucketRowView: View {
                         bucket.usedPercent
                     )
                 )
+        }
+    }
+}
+
+private struct AntigravityLogoView: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 34 / 255, green: 39 / 255, blue: 51 / 255),
+                            Color(red: 17 / 255, green: 20 / 255, blue: 27 / 255)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .stroke(Color.white.opacity(0.18), lineWidth: 0.75)
+                )
+
+            Circle()
+                .trim(from: 0, to: 0.76)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 52 / 255, green: 211 / 255, blue: 153 / 255),
+                            Color(red: 34 / 255, green: 211 / 255, blue: 238 / 255),
+                            Color(red: 49 / 255, green: 134 / 255, blue: 255 / 255)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .padding(2.5)
+
+            Path { path in
+                path.move(to: CGPoint(x: 5.0, y: 11.2))
+                path.addCurve(
+                    to: CGPoint(x: 8.0, y: 4.8),
+                    control1: CGPoint(x: 6.0, y: 8.8),
+                    control2: CGPoint(x: 7.0, y: 4.8)
+                )
+                path.addCurve(
+                    to: CGPoint(x: 11.0, y: 11.2),
+                    control1: CGPoint(x: 9.0, y: 4.8),
+                    control2: CGPoint(x: 10.0, y: 8.8)
+                )
+            }
+            .stroke(
+                LinearGradient(
+                    colors: [
+                        Color(red: 49 / 255, green: 134 / 255, blue: 255 / 255),
+                        Color(red: 0 / 255, green: 185 / 255, blue: 92 / 255),
+                        Color(red: 255 / 255, green: 228 / 255, blue: 50 / 255),
+                        Color(red: 252 / 255, green: 65 / 255, blue: 61 / 255)
+                    ],
+                    startPoint: .bottomLeading,
+                    endPoint: .topTrailing
+                ),
+                style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+            )
         }
     }
 }
