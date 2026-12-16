@@ -1,17 +1,16 @@
-# Ubuntu Antigravity Usage Monitor (GNOME Top Bar Extension)
+# Ubuntu Antigravity Usage Monitor
 
-A native **GNOME Shell Extension** for **Ubuntu 22.04 (GNOME 42–44)** and **Ubuntu 24.04+ (GNOME 45–48)** that displays your **Google Antigravity** **5-hour (`5h`)** and **Weekly (`7d`)** remaining quotas right in the top bar — hover to expand a sleek dark card with progress bars and reset countdowns.
+A native **GNOME Shell Extension** for **Ubuntu 22.04 and Ubuntu 24.04** that displays your **Google Antigravity** **5-hour (`5h`)** and **Weekly (`7d`)** remaining quotas right in the top bar — hover to expand a sleek dark card with progress bars and reset countdowns.
 
 ![Antigravity Usage Monitor Demo](assets/demo.gif)
 
 ## Features
 
-- **Top Bar Indicator**: Always visible in the GNOME top bar (Wayland & X11, across all workspaces), showing the Antigravity icon, a color-coded status dot (`●`), and compact `5h% · Weekly%` remaining percentages.
-- **Hover to Expand**: Move your pointer over the top bar indicator to smoothly expand the full-bleed dark card (non-modal — never steals focus from your editor or terminal); move away to auto-collapse.
-- **Gemini-Only Filter**: Defaults to showing **Gemini Models** only, with a one-click `Gemini` / `All` toggle in the card header to show or hide Claude & GPT groups (preference saved to `~/.config/agy-usage-widget/config.json`).
-- **Color-Coded Remaining Bars**: `>40%` green, `15–40%` yellow, `≤15%` red, anchored cleanly from the left with compact reset countdowns (`2h18m`, `3d11h`).
-- **Async Background Refresh**: Polls `agy usage --json` every 60 seconds via `Gio.Subprocess` without blocking GNOME Shell.
-- **Ubuntu 22.04 & 24.04+ Ready**: A single `.deb` package automatically detects your GNOME Shell version and installs the matching build (GNOME 42–44 legacy GJS or GNOME 45–48 ESM).
+- **Top Bar Indicator**: Live `5h% · Weekly%` remaining quotas with status dot in the GNOME top bar (Wayland & X11).
+- **Hover to Expand**: Hover to reveal the dark usage card without stealing focus; move away to auto-collapse.
+- **Gemini / All Toggle**: Defaults to Gemini only, with one-click switching to show Claude & GPT models.
+- **Color-Coded Bars & Countdowns**: Green (`>40%`), yellow (`15–40%`), red (`≤15%`) with reset timers (`2h18m`, `3d11h`).
+- **Auto-Refresh & Easy Install**: Polls `agy usage --json` every 60s; single `.deb` supports both Ubuntu 22.04 and 24.04.
 
 ## Prerequisites
 
