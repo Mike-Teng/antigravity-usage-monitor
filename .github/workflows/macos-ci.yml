@@ -1,0 +1,32 @@
+name: macOS SwiftUI CI
+
+on:
+  push:
+    branches:
+      - "feat/macos-*"
+    paths:
+      - "macos/**"
+      - ".github/workflows/macos-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-test-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Swift unit tests
+        working-directory: macos
+        run: swift test -v
+
+      - name: Build release binary & DMG
+        run: |
+          chmod +x macos/packaging/build_dmg.sh
+          ./macos/packaging/build_dmg.sh 1.0.0
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntigravityUsage-macos-dmg
+          path: dist/*.dmg
