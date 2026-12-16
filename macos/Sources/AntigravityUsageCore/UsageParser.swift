@@ -222,8 +222,6 @@ public enum UsageParser {
 
     public static func buildDemoSnapshot(now: Date = Date()) -> UsageSnapshot {
         UsageSnapshot(
-            fetchedAt: now,
-            isDemo: true,
             groups: [
                 ModelGroupUsage(
                     id: "gemini",
@@ -261,7 +259,9 @@ public enum UsageParser {
                         )
                     ]
                 )
-            ]
+            ],
+            fetchedAt: now,
+            isDemo: true
         )
     }
 
