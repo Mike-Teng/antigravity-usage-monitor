@@ -1,0 +1,152 @@
+/* Top bar indicator */
+.agy-panel-box {
+    spacing: 5px;
+    padding: 0 4px;
+}
+
+.agy-panel-dot {
+    font-size: 9px;
+    padding-top: 1px;
+}
+
+.agy-panel-label {
+    font-family: monospace;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.agy-level-ok {
+    color: #34d399;
+}
+
+.agy-level-warn {
+    color: #fbbf24;
+}
+
+.agy-level-crit {
+    color: #f87171;
+}
+
+/* Hover dropdown card */
+.agy-card {
+    width: 310px;
+    padding: 10px 12px;
+    spacing: 8px;
+}
+
+.agy-header {
+    spacing: 6px;
+}
+
+.agy-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: #f3f6fb;
+}
+
+.agy-pill-btn {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #cbd5e1;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.agy-pill-btn:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+.agy-icon-btn {
+    padding: 2px 6px;
+    border-radius: 6px;
+    background-color: rgba(255, 255, 255, 0.05);
+    color: #9aa4b2;
+    font-size: 11px;
+}
+
+.agy-icon-btn:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.agy-groups-box {
+    spacing: 7px;
+}
+
+.agy-group-box {
+    background-color: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 8px;
+    padding: 8px 10px;
+    spacing: 6px;
+}
+
+.agy-group-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: #9aa4b2;
+}
+
+.agy-bucket-row {
+    spacing: 8px;
+}
+
+.agy-bucket-label {
+    width: 46px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #dbe3ee;
+}
+
+.agy-bar-track {
+    width: 118px;
+    height: 7px;
+    border-radius: 4px;
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.agy-bar-fill {
+    height: 7px;
+    border-radius: 4px;
+}
+
+.agy-fill-ok {
+    background-color: #34d399;
+}
+
+.agy-fill-warn {
+    background-color: #fbbf24;
+}
+
+.agy-fill-crit {
+    background-color: #f87171;
+}
+
+.agy-pct {
+    width: 36px;
+    font-family: monospace;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: right;
+}
+
+.agy-reset {
+    width: 48px;
+    font-family: monospace;
+    font-size: 10px;
+    color: #8b95a5;
+    text-align: right;
+}
+
+.agy-error-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: #fca5a5;
+}
+
+.agy-error-hint {
+    font-size: 10px;
+    color: #9aa4b2;
+}
