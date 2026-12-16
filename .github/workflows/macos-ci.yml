@@ -18,9 +18,14 @@ on:
       - ".github/workflows/macos-ci.yml"
   workflow_dispatch:
 
+concurrency:
+  group: macos-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test-macos:
     runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
