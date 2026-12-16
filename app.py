@@ -29,9 +29,9 @@ APP_ID = "dev.mike.AgyUsageWidget"
 CONFIG_PATH = Path.home() / ".config" / "agy-usage-widget" / "config.json"
 
 BASE_WIDTH = 340
-MIN_SCALE = 0.70
+MIN_SCALE = 0.75
 MAX_SCALE = 2.50
-RESIZE_MARGIN = 8
+RESIZE_MARGIN = 12
 
 
 def _clamp_scale(value: float) -> float:
@@ -236,15 +236,10 @@ def _severity_class(used_fraction: float) -> str:
     return "ok"
 
 
-_EDGE_CURSORS: dict[Gdk.SurfaceEdge, str] = {
-    Gdk.SurfaceEdge.NORTH_WEST: "nwse-resize",
-    Gdk.SurfaceEdge.SOUTH_EAST: "nwse-resize",
-    Gdk.SurfaceEdge.NORTH_EAST: "nesw-resize",
-    Gdk.SurfaceEdge.SOUTH_WEST: "nesw-resize",
-    Gdk.SurfaceEdge.WEST: "ew-resize",
-    Gdk.SurfaceEdge.EAST: "ew-resize",
-    Gdk.SurfaceEdge.NORTH: "ns-resize",
-    Gdk.SurfaceEdge.SOUTH: "ns-resize",
+_EDGE_CURSORS: dict[str, str] = {
+    "se": "nwse-resize",
+    "e": "ew-resize",
+    "s": "ns-resize",
 }
 
 
@@ -253,31 +248,25 @@ def _detect_resize_edge(
     y: float,
     width: int,
     height: int,
+    header_height: int = 36,
     margin: int = RESIZE_MARGIN,
-) -> Gdk.SurfaceEdge | None:
-    """Return the window resize edge/corner under (x, y), or None if inside."""
+) -> str | None:
+    """Return 'se', 'e', or 's' if (x, y) is in a resize zone, else None.
+
+    Only right edge (below header), bottom edge, and bottom-right corner trigger
+    resizing so header buttons (like Close) remain unobstructed and Wayland
+    top-left anchoring stays smooth.
+    """
     if width <= 0 or height <= 0:
         return None
-    left = x < margin
     right = x >= width - margin
-    top = y < margin
     bottom = y >= height - margin
-    if top and left:
-        return Gdk.SurfaceEdge.NORTH_WEST
-    if top and right:
-        return Gdk.SurfaceEdge.NORTH_EAST
-    if bottom and left:
-        return Gdk.SurfaceEdge.SOUTH_WEST
-    if bottom and right:
-        return Gdk.SurfaceEdge.SOUTH_EAST
-    if left:
-        return Gdk.SurfaceEdge.WEST
-    if right:
-        return Gdk.SurfaceEdge.EAST
-    if top:
-        return Gdk.SurfaceEdge.NORTH
+    if right and bottom:
+        return "se"
     if bottom:
-        return Gdk.SurfaceEdge.SOUTH
+        return "s"
+    if right and y >= header_height:
+        return "e"
     return None
 
 
@@ -304,16 +293,16 @@ class UsageWidgetWindow(Gtk.ApplicationWindow):
             bool(prefs["only_gemini"]) if only_gemini is None else only_gemini
         )
         self.scale = _clamp_scale(float(prefs["scale"]))
-        self._aspect_ratio: float | None = None
-        self._syncing_size = False
-        self._resize_timer_id: int | None = None
-        self._last_resize_edge: Gdk.SurfaceEdge | None = None
+        self._drag_edge: str | None = None
+        self._drag_start_scale: float = self.scale
+        self._drag_start_w: int = BASE_WIDTH
+        self._drag_start_h: int = 115
         self._loading = False
         self._snapshot: UsageSnapshot | None = None
 
         self.set_decorated(False)
-        self.set_resizable(True)
-        self.set_default_size(round(BASE_WIDTH * self.scale), 1)
+        self.set_resizable(False)
+        self.set_default_size(round(BASE_WIDTH * self.scale), -1)
         self.set_icon_name(APP_ID)
         self.add_css_class("agy-widget")
 
@@ -321,9 +310,6 @@ class UsageWidgetWindow(Gtk.ApplicationWindow):
         self._build_ui()
         self._setup_shortcuts()
         self._setup_resize_handles()
-
-        self.connect("notify::default-width", self._on_default_size_changed)
-        self.connect("notify::default-height", self._on_default_size_changed)
 
         # Initial load + periodic refresh
         self.trigger_refresh()
@@ -381,7 +367,7 @@ class UsageWidgetWindow(Gtk.ApplicationWindow):
         close_btn = Gtk.Button(label="✕")
         close_btn.add_css_class("icon-btn")
         close_btn.set_tooltip_text(
-            "Close (Q) · Drag edges to resize (+/- zoom, 0 reset) · Alt+Space Pin"
+            "Close (Q) · Drag right/bottom edge to resize (+/- zoom, 0 reset)"
         )
         close_btn.connect("clicked", lambda *_: self.close())
         self.header_box.append(close_btn)
@@ -392,110 +378,108 @@ class UsageWidgetWindow(Gtk.ApplicationWindow):
         )
         self.root_box.append(self.content_box)
 
+    def _header_height(self) -> int:
+        return max(32, self.header_box.get_height() + self._scaled_px(12))
+
     def _setup_resize_handles(self) -> None:
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self._on_pointer_motion)
         motion.connect("leave", self._on_pointer_leave)
         self.add_controller(motion)
 
-        click = Gtk.GestureClick()
-        click.set_button(1)
-        click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        click.connect("pressed", self._on_resize_press)
-        self.add_controller(click)
+        drag = Gtk.GestureDrag()
+        drag.set_button(1)
+        drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        drag.connect("drag-begin", self._on_drag_begin)
+        drag.connect("drag-update", self._on_drag_update)
+        drag.connect("drag-end", self._on_drag_end)
+        self.add_controller(drag)
 
     def _on_pointer_motion(
         self, _controller: Gtk.EventControllerMotion, x: float, y: float
     ) -> None:
-        edge = _detect_resize_edge(x, y, self.get_width(), self.get_height())
+        if self._drag_edge is not None:
+            return
+        edge = _detect_resize_edge(
+            x, y, self.get_width(), self.get_height(), self._header_height()
+        )
         if edge is None:
             self.set_cursor(None)
         else:
             self.set_cursor(Gdk.Cursor.new_from_name(_EDGE_CURSORS[edge], None))
 
     def _on_pointer_leave(self, _controller: Gtk.EventControllerMotion) -> None:
-        self.set_cursor(None)
+        if self._drag_edge is None:
+            self.set_cursor(None)
 
-    def _on_resize_press(
-        self, gesture: Gtk.GestureClick, _n_press: int, x: float, y: float
+    def _on_drag_begin(
+        self, gesture: Gtk.GestureDrag, start_x: float, start_y: float
     ) -> None:
-        edge = _detect_resize_edge(x, y, self.get_width(), self.get_height())
+        edge = _detect_resize_edge(
+            start_x,
+            start_y,
+            self.get_width(),
+            self.get_height(),
+            self._header_height(),
+        )
         if edge is None:
+            self._drag_edge = None
             return
-        surface = self.get_surface()
-        if not isinstance(surface, Gdk.Toplevel):
-            return
-        self._last_resize_edge = edge
-        event = gesture.get_last_event(gesture.get_current_sequence())
-        device = event.get_device() if event is not None else None
-        timestamp = event.get_time() if event is not None else Gdk.CURRENT_TIME
-        surface.begin_resize(edge, device, 1, x, y, timestamp)
+        self._drag_edge = edge
+        self._drag_start_scale = self.scale
+        self._drag_start_w = max(1, self.get_width())
+        self._drag_start_h = max(1, self.get_height())
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
 
-    def _on_default_size_changed(self, *_args: object) -> None:
-        if self._syncing_size:
+    def _on_drag_update(
+        self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float
+    ) -> None:
+        if self._drag_edge is None:
             return
-        if self._resize_timer_id is not None:
-            GLib.source_remove(self._resize_timer_id)
-        self._resize_timer_id = GLib.timeout_add(30, self._apply_locked_resize)
+        if self._drag_edge == "e":
+            ratio = (self._drag_start_w + offset_x) / self._drag_start_w
+        elif self._drag_edge == "s":
+            ratio = (self._drag_start_h + offset_y) / self._drag_start_h
+        else:  # "se" corner: smooth average of horizontal & vertical ratios
+            rx = (self._drag_start_w + offset_x) / self._drag_start_w
+            ry = (self._drag_start_h + offset_y) / self._drag_start_h
+            ratio = 0.5 * (rx + ry)
 
-    def _apply_locked_resize(self) -> bool:
-        self._resize_timer_id = None
-        if self._syncing_size:
-            return False
+        new_scale = _clamp_scale(self._drag_start_scale * ratio)
+        if abs(new_scale - self.scale) >= 0.015:
+            self._set_scale(new_scale, persist=False)
 
-        w = self.get_width()
-        h = self.get_height()
-        if w <= 0 or h <= 0:
-            return False
+    def _on_drag_end(
+        self, _gesture: Gtk.GestureDrag, _offset_x: float, _offset_y: float
+    ) -> None:
+        if self._drag_edge is not None:
+            self._drag_edge = None
+            self.set_cursor(None)
+            save_config(self.only_gemini, self.scale)
 
-        if (
-            self._last_resize_edge in (Gdk.SurfaceEdge.NORTH, Gdk.SurfaceEdge.SOUTH)
-            and self._aspect_ratio
-        ):
-            new_scale = _clamp_scale((h * self._aspect_ratio) / BASE_WIDTH)
-        else:
-            new_scale = _clamp_scale(w / BASE_WIDTH)
-
-        self._set_scale(new_scale, persist=True)
-        return False
-
-    def _record_aspect_ratio(self) -> bool:
-        w = self.get_width()
-        h = self.get_height()
-        if w > 0 and h > 0:
-            self._aspect_ratio = w / h
-        return False
+    def _update_layout_spacings(self) -> None:
+        self.root_box.set_spacing(self._scaled_px(8))
+        self.header_box.set_spacing(self._scaled_px(6))
+        self.content_box.set_spacing(self._scaled_px(7))
+        group_child = self.content_box.get_first_child()
+        while group_child is not None:
+            if isinstance(group_child, Gtk.Box):
+                group_child.set_spacing(self._scaled_px(5))
+                row_child = group_child.get_first_child()
+                while row_child is not None:
+                    if isinstance(row_child, Gtk.Box):
+                        row_child.set_spacing(self._scaled_px(7))
+                    row_child = row_child.get_next_sibling()
+            group_child = group_child.get_next_sibling()
 
     def _set_scale(self, scale: float, persist: bool = False) -> None:
         new_scale = _clamp_scale(scale)
-        scale_changed = abs(new_scale - self.scale) >= 0.005
         self.scale = new_scale
-
-        if scale_changed:
-            self._apply_css_scale(self.scale)
-            self.root_box.set_spacing(self._scaled_px(8))
-            self.header_box.set_spacing(self._scaled_px(6))
-            self.content_box.set_spacing(self._scaled_px(7))
-            if self._snapshot is not None:
-                self._render_snapshot(self._snapshot, reset_aspect=False)
-
-        target_w = round(BASE_WIDTH * self.scale)
-        target_h = (
-            round(target_w / self._aspect_ratio)
-            if self._aspect_ratio and self._aspect_ratio > 0
-            else 1
-        )
-        self._syncing_size = True
-        self.set_default_size(target_w, target_h)
-        GLib.idle_add(self._finish_size_sync)
-
+        self._apply_css_scale(self.scale)
+        self._update_layout_spacings()
+        self.set_default_size(round(BASE_WIDTH * self.scale), -1)
         if persist:
             save_config(self.only_gemini, self.scale)
-
-    def _finish_size_sync(self) -> bool:
-        self._syncing_size = False
-        return False
 
     def _setup_shortcuts(self) -> None:
         controller = Gtk.EventControllerKey()
@@ -531,7 +515,7 @@ class UsageWidgetWindow(Gtk.ApplicationWindow):
         self.filter_btn.set_label("Gemini" if self.only_gemini else "All")
         save_config(self.only_gemini, self.scale)
         if self._snapshot is not None:
-            self._render_snapshot(self._snapshot, reset_aspect=True)
+            self._render_snapshot(self._snapshot)
 
     def _on_timer_refresh(self) -> bool:
         self.trigger_refresh()
@@ -539,7 +523,7 @@ class UsageWidgetWindow(Gtk.ApplicationWindow):
 
     def _on_countdown_tick(self) -> bool:
         if self._snapshot is not None and self._snapshot.ok:
-            self._render_snapshot(self._snapshot, reset_aspect=False)
+            self._render_snapshot(self._snapshot)
         return True
 
     def trigger_refresh(self) -> None:
@@ -562,9 +546,8 @@ class UsageWidgetWindow(Gtk.ApplicationWindow):
     def _on_refresh_done(self, snapshot: UsageSnapshot) -> bool:
         self._loading = False
         self.refresh_btn.set_sensitive(True)
-        first_load = self._snapshot is None
         self._snapshot = snapshot
-        self._render_snapshot(snapshot, reset_aspect=first_load)
+        self._render_snapshot(snapshot)
         return False
 
     def _clear_content(self) -> None:
@@ -574,9 +557,7 @@ class UsageWidgetWindow(Gtk.ApplicationWindow):
             self.content_box.remove(child)
             child = nxt
 
-    def _render_snapshot(
-        self, snapshot: UsageSnapshot, reset_aspect: bool = True
-    ) -> None:
+    def _render_snapshot(self, snapshot: UsageSnapshot) -> None:
         self._clear_content()
 
         if not snapshot.ok:
@@ -618,11 +599,7 @@ class UsageWidgetWindow(Gtk.ApplicationWindow):
                 for group in visible_groups:
                     self.content_box.append(self._build_group_widget(group))
 
-        if reset_aspect:
-            self._syncing_size = True
-            self.set_default_size(round(BASE_WIDTH * self.scale), 1)
-            GLib.idle_add(self._finish_size_sync)
-            GLib.timeout_add(60, self._record_aspect_ratio)
+        self.set_default_size(round(BASE_WIDTH * self.scale), -1)
 
         local_time = datetime.now().strftime("%H:%M:%S")
         self.refresh_btn.set_tooltip_text(
