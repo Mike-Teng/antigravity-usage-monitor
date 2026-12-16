@@ -2,6 +2,8 @@
 
 A lightweight, frameless **GTK4** floating desktop widget for Ubuntu (GNOME Wayland/X11) that displays your **Google Antigravity** **5-hour (`5h`)** and **Weekly (`7d`)** remaining quota and reset countdowns in real time.
 
+![Antigravity Usage Widget Demo](assets/demo.gif)
+
 ## Features
 
 - **Remaining Quota & Countdown**: Displays remaining percentage bars (`>40%` green, `15–40%` yellow, `≤15%` red) alongside compact reset countdowns (`2h18m`, `3d11h`).
