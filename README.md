@@ -46,7 +46,8 @@ agy-usage-extension disable                # Temporarily disable
 sudo apt remove ubuntu-antigravity-usage   # Cleanly uninstall
 ```
 
-### Option 2: Install from Source
+<details>
+<summary><strong>Option 2: Install from Source</strong></summary>
 
 ```bash
 git clone https://github.com/Mike-Teng/ubuntu-antigravity-usage.git
@@ -68,7 +69,10 @@ Uninstall source install:
 
 > **Note**: If you previously installed from source (`~/.local/share/gnome-shell/extensions/antigravity-usage@mike.dev`), run `./install.sh --uninstall` before switching to the `.deb` package so the user-level copy does not shadow the system package.
 
-## Development & Building `.deb` Locally
+</details>
+
+<details>
+<summary><strong>Development &amp; Building <code>.deb</code> Locally</strong></summary>
 
 ```bash
 # Run syntax & parser tests for both GNOME 42-44 and GNOME 45-48
@@ -77,3 +81,5 @@ node tests/test_extension.mjs
 # Build a .deb package into dist/
 ./packaging/build_deb.sh 2.0.0
 ```
+
+</details>
