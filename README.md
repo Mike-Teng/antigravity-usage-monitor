@@ -44,8 +44,9 @@ python3 app.py --interval 120
 ### Window Controls & Shortcuts
 
 - **Move**: Drag the top `Antigravity` header bar.
+- **Resize (Fixed Aspect Ratio)**: Drag any window edge or corner (or use `+` / `-` to zoom, `0` to reset to `100%`). Content scales proportionally and your preferred size is saved automatically.
 - **Pin Always on Top (GNOME Wayland)**: Press **`Alt + Space`** and select **Always on Top** (and optionally **Always on Visible Workspace**).
-- **Shortcuts**: `R` to refresh immediately, `Q` to close.
+- **Shortcuts**: `R` to refresh immediately, `Q` to close, `+` / `-` / `0` to resize.
 
 ## Install to App Menu / Autostart
 
