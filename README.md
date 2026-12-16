@@ -1,20 +1,23 @@
-# Ubuntu Antigravity Usage Monitor
+# Antigravity Usage Monitor
 
-A native **GNOME Shell Extension** for **Ubuntu 22.04 and Ubuntu 24.04** that displays your **Google Antigravity** **5-hour (`5h`)** and **Weekly (`7d`)** remaining quotas right in the top bar — hover to expand a sleek dark card with progress bars and reset countdowns.
+A lightweight, native quota monitor for **macOS 13+** (SwiftUI Menu Bar app) and **Ubuntu 22.04 / 24.04** (GNOME Shell extension) that displays your **Google Antigravity** **5-hour (`5h`)** and **Weekly (`7d`)** remaining quotas right in your menu bar / top bar — with a sleek dark usage card, progress bars, and reset countdowns.
 
-![Antigravity Usage Monitor Demo](assets/demo.gif)
+| macOS Menu Bar | Ubuntu GNOME Top Bar |
+| :---: | :---: |
+| ![Antigravity Usage Monitor on macOS](assets/demo-macos.gif) | ![Antigravity Usage Monitor on Ubuntu](assets/demo.gif) |
 
 ## Features
 
-- **Top Bar Indicator**: Live `5h% · Weekly%` remaining quotas with status dot in the GNOME top bar (Wayland & X11).
-- **Hover to Expand**: Hover to reveal the dark usage card without stealing focus; move away to auto-collapse.
+- **Menu Bar / Top Bar Indicator**: Live `5h% · Weekly%` remaining quotas with a colored status dot in the macOS menu bar or GNOME top bar (Wayland & X11).
+- **Dark Usage Card**: Click (macOS) or hover (Ubuntu) to expand the dark usage card with detailed model quotas without disrupting your workflow.
 - **Gemini / All Toggle**: Defaults to Gemini only, with one-click switching to show Claude & GPT models.
-- **Color-Coded Bars & Countdowns**: Green (`>40%`), yellow (`15–40%`), red (`≤15%`) with reset timers (`2h18m`, `3d11h`).
-- **Auto-Refresh & Easy Install**: Polls `agy usage --json` every 60s; single `.deb` supports both Ubuntu 22.04 and 24.04.
+- **Color-Coded Bars & Countdowns**: Green (`>40%`), yellow (`15–40%`), red (`≤15%`) with live reset timers (`2h18m`, `3d11h`).
+- **Auto-Refresh & Launch at Login**: Polls `agy usage --json` every 60s, with a native **Launch at Login** toggle built into the macOS popover.
+- **Native Packages**: Pre-built `.dmg` for macOS 13+ and a single `.deb` supporting both Ubuntu 22.04 and 24.04.
 
 ## Prerequisites
 
-Install and sign in to the **Antigravity CLI (`agy` >= 1.5.22)** with your Google account (quota lookup is not available with raw API keys):
+Install and sign in to the **Antigravity CLI (`agy` >= 1.5.22)** with your Google account on macOS or Ubuntu (quota lookup is not available with raw API keys):
 
 ```bash
 curl -fsSL https://antigravity.google/cli/install.sh | bash
@@ -22,14 +25,60 @@ agy login
 agy usage --json
 ```
 
-## Installation
+## macOS Installation & Usage
+
+### Option 1: Install `.dmg` (Recommended)
+
+1. Download **`AntigravityUsage_2.1.0_macos.dmg`** from the [GitHub Releases](https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases) page.
+2. Open the `.dmg` and drag **`AntigravityUsage.app`** into **Applications**.
+3. Launch **AntigravityUsage** from **Applications** or Spotlight — it appears in the top-right menu bar with no Dock icon.
+4. Click the menu bar item to view remaining quotas, toggle between **`Gemini`** and **`All`**, or enable **Launch at Login**.
+
+> **Note (Unsigned App / Gatekeeper)**: Because the release `.app` is not Apple-notarized, macOS may warn about an unidentified developer on first launch. Clear the quarantine flag and open the app again:
+>
+> ```bash
+> xattr -cr /Applications/AntigravityUsage.app
+> ```
+
+To uninstall cleanly, quit the app from the menu bar popover and run:
+
+```bash
+rm -rf /Applications/AntigravityUsage.app
+```
+
+<details>
+<summary><strong>Build from Source &amp; Local <code>.dmg</code></strong></summary>
+
+Requires macOS 13+ and Xcode / Xcode Command Line Tools (`xcode-select --install`). See [`macos/README.md`](macos/README.md) for additional development notes.
+
+```bash
+git clone https://github.com/Mike-Teng/ubuntu-antigravity-usage.git
+cd ubuntu-antigravity-usage
+
+# Run unit tests
+cd macos && swift test
+
+# Preview with mock data (no agy login required)
+swift run AntigravityUsageApp --demo
+
+# Run single-shot CLI diagnostic check
+swift run AntigravityUsageApp --check
+
+# Build AntigravityUsage.app & dist/AntigravityUsage_2.1.0_macos.dmg (from repo root)
+cd ..
+./macos/packaging/build_dmg.sh 2.1.0
+```
+
+</details>
+
+## Ubuntu Installation & Usage
 
 ### Option 1: Install `.deb` Package (Recommended)
 
-Download the latest `.deb` from the [GitHub Releases](https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases) page, then install:
+Download **`ubuntu-antigravity-usage_2.1.0_all.deb`** from the [GitHub Releases](https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases) page, then install:
 
 ```bash
-sudo apt install ./ubuntu-antigravity-usage_2.0.0_all.deb
+sudo apt install ./ubuntu-antigravity-usage_2.1.0_all.deb
 ```
 
 On **Wayland**, log out and log back in once so GNOME Shell discovers the newly installed extension, then enable it:
@@ -37,6 +86,8 @@ On **Wayland**, log out and log back in once so GNOME Shell discovers the newly 
 ```bash
 agy-usage-extension enable
 ```
+
+Hover over the top bar indicator to expand the dark usage card without stealing focus, move away to auto-collapse, or click inside the card to switch between **`Gemini`** and **`All`**.
 
 Manage or uninstall anytime:
 
@@ -78,8 +129,8 @@ Uninstall source install:
 # Run syntax & parser tests for both GNOME 42-44 and GNOME 45-48
 node tests/test_extension.mjs
 
-# Build a .deb package into dist/
-./packaging/build_deb.sh 2.0.0
+# Build dist/ubuntu-antigravity-usage_2.1.0_all.deb
+./packaging/build_deb.sh 2.1.0
 ```
 
 </details>
