@@ -3,8 +3,8 @@
 [![Release](https://img.shields.io/github/v/release/Mike-Teng/ubuntu-antigravity-usage?label=release)](https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases)
 ![Swift](https://img.shields.io/badge/Swift-5.9+-F05138?logo=swift&logoColor=white)
 ![GNOME](https://img.shields.io/badge/GNOME-42--48-4A86CF?logo=gnome&logoColor=white)
-![macOS](https://img.shields.io/badge/macOS-13+-000000?logo=apple&logoColor=white)
-![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04%20%7C%2024.04-E95420?logo=ubuntu&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS%2013%2B-000000?logo=apple&logoColor=white)
+![Ubuntu](https://img.shields.io/badge/Ubuntu%2022.04%20%7C%2024.04-E95420?logo=ubuntu&logoColor=white)
 
 [![macOS CI](https://img.shields.io/github/actions/workflow/status/Mike-Teng/ubuntu-antigravity-usage/macos-ci.yml?logo=github&label=macOS%20CI)](https://github.com/Mike-Teng/ubuntu-antigravity-usage/actions/workflows/macos-ci.yml)
 [![Build & Release](https://img.shields.io/github/actions/workflow/status/Mike-Teng/ubuntu-antigravity-usage/release.yml?logo=github&label=Build%20%26%20Release)](https://github.com/Mike-Teng/ubuntu-antigravity-usage/actions/workflows/release.yml)
