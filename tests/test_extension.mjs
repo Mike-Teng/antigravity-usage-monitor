@@ -22,9 +22,11 @@ function loadPureFunctions(filePath) {
             formatCountdown,
             parseUsagePayload,
             filterGroups,
+            isNewerVersion,
+            evaluateQuotaAlerts,
         };
     `;
-    const ctx = vm.createContext({ Date, Math, Number, String, Array, Object, JSON, Boolean });
+    const ctx = vm.createContext({ Date, Math, Number, String, Array, Object, JSON, Boolean, RegExp });
     vm.runInContext(pureSrc, ctx);
     return ctx.__exports;
 }
@@ -63,6 +65,7 @@ for (const [label, filePath] of [['gnome-42', ext42Path], ['gnome-45', ext45Path
                 groups: [{
                     id: 'gemini',
                     name: 'Gemini Models (Flash & Pro)',
+                    description: '  Models within this group: Gemini 4 Neon, Gemini 4 Carbon  ',
                     buckets: [
                         { id: '7d', limit_type: 'rolling_7d', remaining_fraction: 0.921, reset_time: '2026-12-18T17:00:00Z' },
                         { id: '5h', limit_type: 'rolling_5h', remaining_fraction: 0.854, reset_time: '2026-12-15T15:15:00Z' },
@@ -72,11 +75,16 @@ for (const [label, filePath] of [['gnome-42', ext42Path], ['gnome-45', ext45Path
         },
     });
     assert.equal(stdSnap.ok, true, `${label}: standard payload ok`);
+    assert.equal(
+        stdSnap.groups[0].description,
+        'Models within this group: Gemini 4 Neon, Gemini 4 Carbon',
+        `${label}: trimmed group description parsed`
+    );
     assert.deepEqual(Array.from(stdSnap.groups[0].buckets, b => b.label), ['5h', 'Weekly']);
     assert.equal(fn.formatCountdown(stdSnap.groups[0].buckets[0].resetTime, nowMs), '2h15m');
     assert.equal(fn.formatCountdown(stdSnap.groups[0].buckets[1].resetTime, nowMs), '3d4h');
 
-    // Live v1.5.31 payload & Gemini-only filtering
+    // Live v1.5.31 payload & Gemini-only filtering (including blank/missing description -> null)
     const liveSnap = fn.parseUsagePayload({
         status: 'SUCCESS',
         command: {
@@ -85,6 +93,7 @@ for (const [label, filePath] of [['gnome-42', ext42Path], ['gnome-45', ext45Path
                 groups: [
                     {
                         name: 'Gemini Models',
+                        description: '   ',
                         buckets: [
                             { id: 'gemini-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.881, reset_time: '2026-12-21T06:47:34Z' },
                             { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.982, reset_time: '2026-12-16T06:25:09Z' },
@@ -101,6 +110,8 @@ for (const [label, filePath] of [['gnome-42', ext42Path], ['gnome-45', ext45Path
         },
     });
     assert.equal(liveSnap.ok, true, `${label}: live payload ok`);
+    assert.equal(liveSnap.groups[0].description, null, `${label}: whitespace-only description becomes null`);
+    assert.equal(liveSnap.groups[1].description, null, `${label}: missing description becomes null`);
     const geminiOnly = fn.filterGroups(liveSnap.groups, true);
     assert.equal(geminiOnly.length, 1);
     assert.deepEqual(Array.from(geminiOnly[0].buckets, b => b.label), ['5h', 'Weekly']);
@@ -120,6 +131,65 @@ for (const [label, filePath] of [['gnome-42', ext42Path], ['gnome-45', ext45Path
     assert.equal(fn.formatCountdown('2026-12-15T12:59:55Z', nowMs), 'Soon');
     assert.equal(fn.formatCountdown('2026-12-15T13:12:00Z', nowMs), '12m');
     assert.equal(fn.formatCountdown(null, nowMs), '--');
+
+    // Semver comparison (isNewerVersion)
+    assert.equal(fn.isNewerVersion('v2.2.0', '2.1.0'), true, `${label}: v-prefix newer minor`);
+    assert.equal(fn.isNewerVersion('2.10.0', '2.2.0'), true, `${label}: numeric 10 > 2`);
+    assert.equal(fn.isNewerVersion('2.2', '2.1.0'), true, `${label}: shorter newer version`);
+    assert.equal(fn.isNewerVersion('2.1.1', '2.1'), true, `${label}: longer newer patch`);
+    assert.equal(fn.isNewerVersion('2.1.0', '2.1'), false, `${label}: equal with trailing zero`);
+    assert.equal(fn.isNewerVersion('v2.1.0', '2.1.0'), false, `${label}: equal versions`);
+    assert.equal(fn.isNewerVersion('2.0.9', '2.1.0'), false, `${label}: older version`);
+    assert.equal(fn.isNewerVersion('2.2.0-beta.1', '2.1.0'), false, `${label}: prerelease ignored`);
+    assert.equal(fn.isNewerVersion('', '2.1.0'), false, `${label}: empty latest`);
+    assert.equal(fn.isNewerVersion(null, '2.1.0'), false, `${label}: null latest`);
+    assert.equal(fn.isNewerVersion('not-a-ver', '2.1.0'), false, `${label}: malformed latest`);
+
+    // Low-quota & recovery notifications (evaluateQuotaAlerts)
+    const makeGroups = (rem5h, remWeekly = 1.0) => [{
+        id: 'gemini',
+        name: 'Gemini Models',
+        buckets: [
+            { id: 'gemini-5h', label: '5h', remainingFraction: rem5h, resetTime: null },
+            { id: 'gemini-weekly', label: 'Weekly', remainingFraction: remWeekly, resetTime: null },
+        ],
+    }];
+
+    const alertState = { lowNotified: {} };
+    // Healthy initial state emits nothing (no spurious recovery)
+    assert.equal(fn.evaluateQuotaAlerts(makeGroups(0.99, 1.0), alertState).length, 0, `${label}: healthy emits no alerts`);
+
+    // Crossing <= 0.20 emits low alert ONCE
+    const lowAlerts1 = fn.evaluateQuotaAlerts(makeGroups(0.20, 0.80), alertState);
+    assert.equal(lowAlerts1.length, 1, `${label}: low threshold emits 1 alert`);
+    assert.equal(lowAlerts1[0].type, 'low');
+    assert.equal(lowAlerts1[0].key, 'gemini:gemini-5h');
+    assert.equal(alertState.lowNotified['gemini:gemini-5h'], true);
+
+    // Subsequent poll still <= 0.20 does NOT spam duplicate alerts
+    assert.equal(fn.evaluateQuotaAlerts(makeGroups(0.12, 0.80), alertState).length, 0, `${label}: dedup low alert`);
+
+    // Hysteresis zone (0.20 < rem <= 0.30) does NOT re-arm
+    assert.equal(fn.evaluateQuotaAlerts(makeGroups(0.28, 0.80), alertState).length, 0, `${label}: hysteresis no re-arm`);
+    assert.equal(fn.evaluateQuotaAlerts(makeGroups(0.15, 0.80), alertState).length, 0, `${label}: still suppressed after hysteresis`);
+
+    // Rising > 0.30 re-arms without firing recovery yet (below 0.95)
+    assert.equal(fn.evaluateQuotaAlerts(makeGroups(0.50, 0.80), alertState).length, 0, `${label}: re-arm above 0.30`);
+    assert.equal(alertState.lowNotified['gemini:gemini-5h'], undefined, `${label}: lowNotified cleared after re-arm`);
+
+    // Dropping again after re-arm emits a new low alert
+    const lowAlerts2 = fn.evaluateQuotaAlerts(makeGroups(0.10, 0.80), alertState);
+    assert.equal(lowAlerts2.length, 1, `${label}: re-armed low alert fires again`);
+    assert.equal(lowAlerts2[0].type, 'low');
+
+    // Recovery jump to >= 0.95 emits recovery ONCE
+    const recAlerts = fn.evaluateQuotaAlerts(makeGroups(0.95, 0.80), alertState);
+    assert.equal(recAlerts.length, 1, `${label}: recovery emits 1 alert`);
+    assert.equal(recAlerts[0].type, 'recovered');
+    assert.equal(recAlerts[0].key, 'gemini:gemini-5h');
+
+    // Subsequent poll at 1.00 does NOT emit duplicate recovery
+    assert.equal(fn.evaluateQuotaAlerts(makeGroups(1.0, 0.80), alertState).length, 0, `${label}: dedup recovery alert`);
 
     console.log(`PASS: ${label}`);
 }

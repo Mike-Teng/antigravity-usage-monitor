@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- **Offline Stale-Cache Retention**: Retain the last valid quota snapshot on both macOS and Ubuntu when `agy usage --json` fails or times out, displaying a subtle stale/cached warning banner instead of replacing the card with an error screen.
+- **Model Group Descriptions & Tooltips**: Surface each quota group's included model descriptions via subtle hover/toggle tooltips on both macOS and Ubuntu (plus exact reset timestamp tooltips on macOS).
+- **In-Card GitHub Releases Update Notification**: Check GitHub Releases at most once every 24 hours and display a compact clickable update pill in the card header on macOS and Ubuntu when a newer release is available.
+- **Low-Quota Native Desktop Alerts**: Trigger native macOS and GNOME Shell notifications once when a quota bucket drops to `≤20%` (with hysteresis re-arming and recovery alerts) alongside an in-card notification toggle.
+
+## [2.1.0] - 2026-12-16
+
+### Added
+- **macOS 13+ SwiftUI Menu Bar App**: Native `AntigravityUsage.app` featuring live menu bar quota indicators, dark popover usage card, Gemini/All filter toggle, and **Launch at Login** support.
+- **Native macOS HIG AppIcon**: CoreGraphics-generated macOS app icon bundled into `.app` and `.dmg` builds.
+- **macOS Demo GIF**: Sharp 960×560 macOS menu bar demo recording (`assets/demo-macos.gif`).
+- **Unified Cross-Platform Release CI**: Automated GitHub Actions release workflow building both `.dmg` (macOS) and `.deb` (Ubuntu) packages, plus dedicated macOS CI with concurrency control and timeouts.
+- **README Badges & Cross-Platform Docs**: Added release, Swift, GNOME, full-color macOS/Ubuntu, and CI status badges along with collapsible install/build sections.
+
+## [2.0.0] - 2026-12-16
+
+### Added
+- **Native GNOME Shell Top Bar Extension**: Replaced the floating window with a native GNOME Shell top bar indicator supporting both Ubuntu 22.04 (GNOME 42–44) and Ubuntu 24.04+ (GNOME 45–48) on Wayland and X11.
+- **Hover-to-Expand Dark Usage Card**: Non-modal dark `#181a20` card with zero hover flicker, left-anchored color-coded progress bars, live reset countdowns, and a Gemini/All filter toggle.
+- **Unified `.deb` Packaging & Extension Test Suite**: Single cross-version `.deb` package with `agy-usage-extension` helper CLI and automated syntax/parser tests (`tests/test_extension.mjs`).
+
+## [1.0.0] - 2026-12-16
+
+### Added
+- **Initial Ubuntu GTK4 Floating Widget**: Standalone GTK4 floating quota monitor with Wayland-safe proportional drag resizing and `--autostart` support.
+- **Packaging & Release Workflow**: Initial `.deb` packaging script and GitHub Release automation.
+
+[Unreleased]: https://github.com/Mike-Teng/ubuntu-antigravity-usage/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/Mike-Teng/ubuntu-antigravity-usage/compare/v2.0.0...v2.1.0
+[2.0.0]: https://github.com/Mike-Teng/ubuntu-antigravity-usage/compare/v1.0.0...v2.0.0
+[1.0.0]: https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases/tag/v1.0.0

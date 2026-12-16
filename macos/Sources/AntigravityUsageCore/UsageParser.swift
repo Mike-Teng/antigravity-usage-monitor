@@ -131,6 +131,9 @@ public enum UsageParser {
         for rawGroup in rawGroups {
             let groupId = (rawGroup["id"] as? String) ?? (rawGroup["name"] as? String) ?? "default"
             let name = (rawGroup["name"] as? String) ?? groupId
+            let rawDescription = (rawGroup["description"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let description = (rawDescription?.isEmpty == false) ? rawDescription : nil
             guard let rawBuckets = rawGroup["buckets"] as? [[String: Any]] else {
                 continue
             }
@@ -171,6 +174,7 @@ public enum UsageParser {
                     ModelGroupUsage(
                         id: groupId,
                         name: name,
+                        description: description,
                         buckets: parsedBuckets.map { $0.1 }
                     )
                 )
@@ -273,6 +277,7 @@ public enum UsageParser {
                 ModelGroupUsage(
                     id: "gemini",
                     name: "Gemini Models",
+                    description: "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen",
                     buckets: [
                         UsageBucket(
                             id: "5h",
@@ -291,6 +296,7 @@ public enum UsageParser {
                 ModelGroupUsage(
                     id: "claude_gpt",
                     name: "Claude and GPT models",
+                    description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
                     buckets: [
                         UsageBucket(
                             id: "3p-5h",

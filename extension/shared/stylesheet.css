@@ -81,6 +81,21 @@
     color: #ffffff;
 }
 
+.agy-update-btn {
+    padding: 3px 7px;
+    border-radius: 6px;
+    background-color: rgba(52, 211, 153, 0.16);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    color: #6ee7b7;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.agy-update-btn:hover {
+    background-color: rgba(52, 211, 153, 0.28);
+    color: #ffffff;
+}
+
 .agy-icon-btn {
     padding: 3px 7px;
     border-radius: 6px;
@@ -92,6 +107,24 @@
 .agy-icon-btn:hover {
     background-color: rgba(255, 255, 255, 0.16);
     color: #ffffff;
+}
+
+.agy-icon-btn-muted {
+    background-color: rgba(255, 255, 255, 0.03);
+    color: #64748b;
+}
+
+.agy-stale-banner {
+    background-color: rgba(251, 191, 36, 0.12);
+    border: 1px solid rgba(251, 191, 36, 0.28);
+    border-radius: 7px;
+    padding: 6px 9px;
+}
+
+.agy-stale-text {
+    font-size: 10px;
+    font-weight: 600;
+    color: #fcd34d;
 }
 
 .agy-groups-box {
@@ -106,10 +139,33 @@
     spacing: 7px;
 }
 
+.agy-group-header {
+    spacing: 4px;
+}
+
 .agy-group-title {
     font-size: 11px;
     font-weight: 600;
     color: #9aa4b2;
+}
+
+.agy-info-btn {
+    padding: 0px 4px;
+    border-radius: 4px;
+    color: #6b7688;
+    font-size: 11px;
+}
+
+.agy-info-btn:hover,
+.agy-info-btn-active {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #cbd5e1;
+}
+
+.agy-group-desc {
+    font-size: 10px;
+    color: #7c8799;
+    padding-bottom: 2px;
 }
 
 .agy-bucket-row {

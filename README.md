@@ -1,6 +1,7 @@
 # Antigravity Usage Monitor
 
 [![Release](https://img.shields.io/github/v/release/Mike-Teng/ubuntu-antigravity-usage?label=release)](https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 ![Swift](https://img.shields.io/badge/Swift-5.9+-F05138?logo=swift&logoColor=white)
 ![GNOME](https://img.shields.io/badge/GNOME-42--48-4A86CF?logo=gnome&logoColor=white)
 ![macOS](https://img.shields.io/badge/macOS%2013%2B-000000?logo=apple&logoColor=white)
@@ -21,6 +22,10 @@ A lightweight, native quota monitor for **macOS 13+** (SwiftUI Menu Bar app) and
 - **Dark Usage Card**: Click (macOS) or hover (Ubuntu) to expand the dark usage card with detailed model quotas without disrupting your workflow.
 - **Gemini / All Toggle**: Defaults to Gemini only, with one-click switching to show Claude & GPT models.
 - **Color-Coded Bars & Countdowns**: Green (`>40%`), yellow (`15–40%`), red (`≤15%`) with live reset timers (`2h18m`, `3d11h`).
+- **Model Group Tooltips**: Hover or toggle info details on each quota group to inspect included models (plus exact reset timestamps on macOS).
+- **Low-Quota Desktop Alerts**: Native macOS and GNOME Shell notifications when remaining quota drops low (`≤20%`) or recovers, with an in-card mute toggle.
+- **Offline Stale-Cache Retention**: Keeps showing your last known quotas with a subtle cached indicator whenever `agy` is offline or temporarily unavailable.
+- **In-Card Update Notifications**: Quietly checks GitHub Releases every 24 hours and displays a clickable update pill in the card header when a newer version is available.
 - **Auto-Refresh & Launch at Login**: Polls `agy usage --json` every 60s, with a native **Launch at Login** toggle built into the macOS popover.
 - **Native Packages**: Pre-built `.dmg` for macOS 13+ and a single `.deb` supporting both Ubuntu 22.04 and 24.04.
 
@@ -143,3 +148,8 @@ node tests/test_extension.mjs
 ```
 
 </details>
+
+## Changelog & License
+
+- See [`CHANGELOG.md`](CHANGELOG.md) for release history and upcoming changes.
+- Licensed under the [MIT License](LICENSE).

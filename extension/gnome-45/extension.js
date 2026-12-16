@@ -7,6 +7,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -17,6 +18,11 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 const REFRESH_INTERVAL_SECONDS = 60;
 const HOVER_POLL_INTERVAL_MS = 150;
 const BAR_TRACK_WIDTH = 130;
+const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/Mike-Teng/ubuntu-antigravity-usage/releases/latest';
+const LOW_QUOTA_THRESHOLD = 0.20;
+const REARM_QUOTA_THRESHOLD = 0.30;
+const RECOVERY_QUOTA_THRESHOLD = 0.95;
 
 function getConfigFile() {
     const dir = GLib.build_filenamev([
@@ -30,7 +36,7 @@ function getConfigFile() {
     };
 }
 
-function loadOnlyGeminiPref() {
+function loadConfig() {
     try {
         const {path} = getConfigFile();
         const file = Gio.File.new_for_path(path);
@@ -38,34 +44,22 @@ function loadOnlyGeminiPref() {
         if (ok) {
             const text = new TextDecoder('utf-8').decode(bytes);
             const data = JSON.parse(text);
-            if (typeof data.only_gemini === 'boolean') {
-                return data.only_gemini;
+            if (data && typeof data === 'object') {
+                return data;
             }
         }
     } catch (_e) {
-        // Use default if missing or unreadable
+        // Use defaults if missing or unreadable
     }
-    return true;
+    return {};
 }
 
-function saveOnlyGeminiPref(onlyGemini) {
+function saveConfigPatch(patch) {
     try {
         const {dir, path} = getConfigFile();
         GLib.mkdir_with_parents(dir, 0o755);
-        let data = {};
-        try {
-            const file = Gio.File.new_for_path(path);
-            const [ok, bytes] = file.load_contents(null);
-            if (ok) {
-                const parsed = JSON.parse(new TextDecoder('utf-8').decode(bytes));
-                if (parsed && typeof parsed === 'object') {
-                    data = parsed;
-                }
-            }
-        } catch (_e) {
-            // Start fresh
-        }
-        data.only_gemini = Boolean(onlyGemini);
+        const data = loadConfig();
+        Object.assign(data, patch);
         const out = `${JSON.stringify(data, null, 2)}\n`;
         GLib.file_set_contents(path, out);
     } catch (_e) {
@@ -224,6 +218,9 @@ function parseUsagePayload(payload) {
         }
         const id = String(rawGroup.id || rawGroup.name || 'default');
         const name = String(rawGroup.name || id);
+        const description = (typeof rawGroup.description === 'string' && rawGroup.description.trim())
+            ? rawGroup.description.trim()
+            : null;
 
         const parsedBuckets = [];
         for (const rawBucket of rawGroup.buckets) {
@@ -256,6 +253,7 @@ function parseUsagePayload(payload) {
             groups.push({
                 id,
                 name,
+                description,
                 buckets: parsedBuckets.map(item => item.bucket),
             });
         }
@@ -282,6 +280,95 @@ function filterGroups(groups, onlyGemini) {
     );
 }
 
+function parseVersionSegments(version) {
+    if (typeof version !== 'string') {
+        return null;
+    }
+    const cleaned = version.trim().replace(/^[vV]/, '');
+    if (!cleaned || !/^\d+(\.\d+)*$/.test(cleaned)) {
+        return null;
+    }
+    return cleaned.split('.').map(part => Number(part));
+}
+
+function isNewerVersion(latest, current) {
+    const latestParts = parseVersionSegments(latest);
+    const currentParts = parseVersionSegments(current);
+    if (!latestParts || !currentParts) {
+        return false;
+    }
+    const maxLen = Math.max(latestParts.length, currentParts.length);
+    for (let i = 0; i < maxLen; i++) {
+        const l = i < latestParts.length ? latestParts[i] : 0;
+        const c = i < currentParts.length ? currentParts[i] : 0;
+        if (l > c) {
+            return true;
+        }
+        if (l < c) {
+            return false;
+        }
+    }
+    return false;
+}
+
+function evaluateQuotaAlerts(groups, alertState) {
+    const alerts = [];
+    if (!Array.isArray(groups) || !alertState || typeof alertState !== 'object') {
+        return alerts;
+    }
+    if (!alertState.lowNotified || typeof alertState.lowNotified !== 'object') {
+        alertState.lowNotified = {};
+    }
+    if (!alertState.awaitingRecovery || typeof alertState.awaitingRecovery !== 'object') {
+        alertState.awaitingRecovery = {};
+    }
+
+    for (const group of groups) {
+        if (!group || !Array.isArray(group.buckets)) {
+            continue;
+        }
+        for (const bucket of group.buckets) {
+            if (!bucket) {
+                continue;
+            }
+            const key = `${group.id}:${bucket.id}`;
+            const rem = clamp01(bucket.remainingFraction);
+            const pct = Math.round(rem * 100);
+
+            if (rem <= LOW_QUOTA_THRESHOLD) {
+                if (!alertState.lowNotified[key]) {
+                    alertState.lowNotified[key] = true;
+                    alertState.awaitingRecovery[key] = true;
+                    alerts.push({
+                        type: 'low',
+                        key,
+                        groupName: group.name,
+                        bucketLabel: bucket.label,
+                        remainingFraction: rem,
+                        message: `${group.name} · ${bucket.label} quota low (${pct}% remaining)`,
+                    });
+                }
+            } else if (rem > REARM_QUOTA_THRESHOLD) {
+                const wasLow = Boolean(alertState.lowNotified[key]);
+                const wasAwaiting = Boolean(alertState.awaitingRecovery[key]);
+                delete alertState.lowNotified[key];
+                if (rem >= RECOVERY_QUOTA_THRESHOLD && (wasLow || wasAwaiting)) {
+                    delete alertState.awaitingRecovery[key];
+                    alerts.push({
+                        type: 'recovered',
+                        key,
+                        groupName: group.name,
+                        bucketLabel: bucket.label,
+                        remainingFraction: rem,
+                        message: `${group.name} · ${bucket.label} quota restored (${pct}% remaining)`,
+                    });
+                }
+            }
+        }
+    }
+    return alerts;
+}
+
 function isPointInsideActor(px, py, actor, padLeft = 0, padRight = 0, padTop = 0, padBottom = 0) {
     if (!actor || !actor.visible) {
         return false;
@@ -298,13 +385,36 @@ function isPointInsideActor(px, py, actor, padLeft = 0, padRight = 0, padTop = 0
 
 const AntigravityUsageIndicator = GObject.registerClass(
 class AntigravityUsageIndicator extends PanelMenu.Button {
-    _init(extensionPath) {
+    _init(extensionPath, extensionVersion = '2.1.0') {
         super._init(0.5, 'Antigravity Usage Monitor', true);
 
         this._extensionPath = extensionPath;
-        this._onlyGemini = loadOnlyGeminiPref();
+        this._extensionVersion = extensionVersion || '2.1.0';
+
+        const config = loadConfig();
+        this._onlyGemini = typeof config.only_gemini === 'boolean' ? config.only_gemini : true;
+        this._alertsEnabled = typeof config.alerts_enabled === 'boolean' ? config.alerts_enabled : true;
+        this._lastUpdateCheckMs = typeof config.last_update_check_ms === 'number' ? config.last_update_check_ms : 0;
+        this._availableUpdate = null;
+        if (config.cached_latest_release &&
+            typeof config.cached_latest_release.version === 'string' &&
+            typeof config.cached_latest_release.url === 'string' &&
+            isNewerVersion(config.cached_latest_release.version, this._extensionVersion)) {
+            this._availableUpdate = {
+                version: config.cached_latest_release.version.replace(/^[vV]/, ''),
+                url: config.cached_latest_release.url,
+            };
+        }
+
         this._snapshot = null;
+        this._lastGoodSnapshot = null;
+        this._isStale = false;
+        this._lastError = null;
+        this._lastErrorHint = null;
+        this._alertState = {lowNotified: {}};
+        this._expandedDescriptions = new Set();
         this._loading = false;
+        this._checkingUpdate = false;
         this._destroyed = false;
         this._pollTimerId = 0;
         this._countdownTimerId = 0;
@@ -318,11 +428,13 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this._setupHoverBehavior();
 
         this._triggerRefresh();
+        this._checkForUpdatesIfDue();
         this._pollTimerId = GLib.timeout_add_seconds(
             GLib.PRIORITY_DEFAULT,
             REFRESH_INTERVAL_SECONDS,
             () => {
                 this._triggerRefresh();
+                this._checkForUpdatesIfDue();
                 return GLib.SOURCE_CONTINUE;
             }
         );
@@ -419,6 +531,25 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         });
         header.add_child(title);
 
+        this._updateBtn = new St.Button({
+            label: '',
+            style_class: 'agy-update-btn',
+            reactive: true,
+            can_focus: true,
+            visible: false,
+        });
+        this._updateBtn.connect('clicked', () => {
+            if (this._availableUpdate && this._availableUpdate.url) {
+                try {
+                    Gio.AppInfo.launch_default_for_uri(this._availableUpdate.url, null);
+                } catch (_e) {
+                    // Ignore URI launch errors
+                }
+            }
+        });
+        header.add_child(this._updateBtn);
+        this._updateHeaderUpdateButton();
+
         this._filterBtn = new St.Button({
             label: this._onlyGemini ? 'Gemini' : 'All',
             style_class: 'agy-pill-btn',
@@ -428,12 +559,30 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this._filterBtn.connect('clicked', () => {
             this._onlyGemini = !this._onlyGemini;
             this._filterBtn.label = this._onlyGemini ? 'Gemini' : 'All';
-            saveOnlyGeminiPref(this._onlyGemini);
+            saveConfigPatch({only_gemini: Boolean(this._onlyGemini)});
             if (this._snapshot) {
                 this._renderSnapshot(this._snapshot);
             }
         });
         header.add_child(this._filterBtn);
+
+        this._alertBtn = new St.Button({
+            label: this._alertsEnabled ? '🔔' : '🔕',
+            style_class: this._alertsEnabled ? 'agy-icon-btn' : 'agy-icon-btn agy-icon-btn-muted',
+            reactive: true,
+            can_focus: true,
+        });
+        this._alertBtn.connect('clicked', () => {
+            this._alertsEnabled = !this._alertsEnabled;
+            this._alertBtn.label = this._alertsEnabled ? '🔔' : '🔕';
+            if (this._alertsEnabled) {
+                this._alertBtn.remove_style_class_name('agy-icon-btn-muted');
+            } else {
+                this._alertBtn.add_style_class_name('agy-icon-btn-muted');
+            }
+            saveConfigPatch({alerts_enabled: Boolean(this._alertsEnabled)});
+        });
+        header.add_child(this._alertBtn);
 
         this._refreshBtn = new St.Button({
             label: '↻',
@@ -614,10 +763,120 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         }
     }
 
+    _updateHeaderUpdateButton() {
+        if (!this._updateBtn) {
+            return;
+        }
+        if (this._availableUpdate && this._availableUpdate.version) {
+            this._updateBtn.label = `v${this._availableUpdate.version} ↑`;
+            this._updateBtn.visible = true;
+        } else {
+            this._updateBtn.visible = false;
+        }
+    }
+
+    _checkForUpdatesIfDue() {
+        if (this._destroyed || this._checkingUpdate) {
+            return;
+        }
+        const nowMs = Date.now();
+        if (this._lastUpdateCheckMs > 0 && (nowMs - this._lastUpdateCheckMs) < UPDATE_CHECK_INTERVAL_MS) {
+            return;
+        }
+        const curlBin = GLib.find_program_in_path('curl');
+        if (!curlBin) {
+            return;
+        }
+
+        this._checkingUpdate = true;
+        this._lastUpdateCheckMs = nowMs;
+        saveConfigPatch({last_update_check_ms: nowMs});
+
+        try {
+            const proc = Gio.Subprocess.new(
+                [
+                    curlBin,
+                    '-fsSL',
+                    '--max-time',
+                    '8',
+                    '-H',
+                    'User-Agent: AntigravityUsageExtension',
+                    GITHUB_RELEASES_API_URL,
+                ],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
+            );
+            proc.communicate_utf8_async(null, null, (source, res) => {
+                this._checkingUpdate = false;
+                if (this._destroyed) {
+                    return;
+                }
+                try {
+                    const [, stdout] = source.communicate_utf8_finish(res);
+                    if (!source.get_successful() || !stdout) {
+                        return;
+                    }
+                    const data = JSON.parse(stdout);
+                    if (!data || typeof data !== 'object' || data.draft || data.prerelease) {
+                        return;
+                    }
+                    const tag = typeof data.tag_name === 'string' ? data.tag_name.trim() : '';
+                    const url = typeof data.html_url === 'string' ? data.html_url.trim() : '';
+                    if (!tag || !url || !/^https?:\/\//i.test(url)) {
+                        return;
+                    }
+                    const cleanVersion = tag.replace(/^[vV]/, '');
+                    saveConfigPatch({
+                        last_update_check_ms: nowMs,
+                        cached_latest_release: {version: cleanVersion, url},
+                    });
+                    if (isNewerVersion(cleanVersion, this._extensionVersion)) {
+                        this._availableUpdate = {version: cleanVersion, url};
+                    } else {
+                        this._availableUpdate = null;
+                    }
+                    this._updateHeaderUpdateButton();
+                } catch (_e) {
+                    // Fail silently on network or parse errors
+                }
+            });
+        } catch (_e) {
+            this._checkingUpdate = false;
+            // Fail silently if curl fails to launch
+        }
+    }
+
     _applySnapshot(snapshot) {
-        this._snapshot = snapshot;
-        this._updatePanelSummary(snapshot);
-        this._renderSnapshot(snapshot);
+        if (snapshot.ok) {
+            this._lastGoodSnapshot = snapshot;
+            this._isStale = false;
+            this._lastError = null;
+            this._lastErrorHint = null;
+            this._snapshot = snapshot;
+
+            const alerts = evaluateQuotaAlerts(snapshot.groups, this._alertState);
+            if (this._alertsEnabled && !this._destroyed) {
+                for (const alert of alerts) {
+                    try {
+                        Main.notify('Antigravity Usage', alert.message);
+                    } catch (_e) {
+                        // Ignore notification errors
+                    }
+                }
+            }
+        } else if (this._lastGoodSnapshot !== null) {
+            this._isStale = true;
+            this._lastError = snapshot.error || 'Refresh failed';
+            this._lastErrorHint = snapshot.errorHint || null;
+            this._snapshot = this._lastGoodSnapshot;
+        } else {
+            this._isStale = false;
+            this._lastError = snapshot.error || null;
+            this._lastErrorHint = snapshot.errorHint || null;
+            this._snapshot = snapshot;
+        }
+
+        this._updatePanelSummary(this._snapshot);
+        this._renderSnapshot(this._snapshot);
     }
 
     _updatePanelSummary(snapshot) {
@@ -633,7 +892,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
 
         const primary = filterGroups(snapshot.groups, true)[0] || snapshot.groups[0];
         if (!primary) {
-            this._dotLabel.add_style_class_name('agy-level-ok');
+            this._dotLabel.add_style_class_name(this._isStale ? 'agy-level-warn' : 'agy-level-ok');
             this._panelLabel.text = 'AGY';
             return;
         }
@@ -646,6 +905,9 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         if (severities.includes('crit')) {
             worst = 'crit';
         } else if (severities.includes('warn')) {
+            worst = 'warn';
+        }
+        if (this._isStale && worst === 'ok') {
             worst = 'warn';
         }
         this._dotLabel.add_style_class_name(`agy-level-${worst}`);
@@ -691,6 +953,24 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             return;
         }
 
+        if (this._isStale) {
+            const rawErr = (this._lastError || 'Offline').replace(/\s+/g, ' ').trim();
+            const shortErr = rawErr.length > 64 ? `${rawErr.slice(0, 61)}…` : rawErr;
+            const staleBanner = new St.BoxLayout({
+                style_class: 'agy-stale-banner',
+                x_expand: true,
+            });
+            const staleLabel = new St.Label({
+                text: `Cached · ${shortErr}`,
+                style_class: 'agy-stale-text',
+                x_expand: true,
+            });
+            staleLabel.clutter_text.line_wrap = true;
+            staleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+            staleBanner.add_child(staleLabel);
+            this._groupsBox.add_child(staleBanner);
+        }
+
         const visible = filterGroups(snapshot.groups, this._onlyGemini);
         if (visible.length === 0) {
             const emptyBox = new St.BoxLayout({
@@ -718,10 +998,64 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             x_expand: true,
         });
 
-        box.add_child(new St.Label({
-            text: group.name,
-            style_class: 'agy-group-title',
-        }));
+        if (group.description) {
+            const isPinned = this._expandedDescriptions.has(group.id);
+            const titleRow = new St.BoxLayout({
+                style_class: 'agy-group-header',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            titleRow.add_child(new St.Label({
+                text: group.name,
+                style_class: 'agy-group-title',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+
+            const descLabel = new St.Label({
+                text: group.description,
+                style_class: 'agy-group-desc',
+                visible: isPinned,
+            });
+            descLabel.clutter_text.line_wrap = true;
+            descLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+
+            const infoBtn = new St.Button({
+                label: 'ⓘ',
+                style_class: isPinned ? 'agy-info-btn agy-info-btn-active' : 'agy-info-btn',
+                reactive: true,
+                can_focus: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            infoBtn.connect('enter-event', () => {
+                descLabel.visible = true;
+                return Clutter.EVENT_PROPAGATE;
+            });
+            infoBtn.connect('leave-event', () => {
+                descLabel.visible = this._expandedDescriptions.has(group.id);
+                return Clutter.EVENT_PROPAGATE;
+            });
+            infoBtn.connect('clicked', () => {
+                if (this._expandedDescriptions.has(group.id)) {
+                    this._expandedDescriptions.delete(group.id);
+                    infoBtn.remove_style_class_name('agy-info-btn-active');
+                    descLabel.visible = false;
+                } else {
+                    this._expandedDescriptions.add(group.id);
+                    infoBtn.add_style_class_name('agy-info-btn-active');
+                    descLabel.visible = true;
+                }
+            });
+
+            titleRow.add_child(infoBtn);
+            box.add_child(titleRow);
+            box.add_child(descLabel);
+        } else {
+            box.add_child(new St.Label({
+                text: group.name,
+                style_class: 'agy-group-title',
+            }));
+        }
 
         for (const bucket of group.buckets) {
             box.add_child(this._buildBucketRow(bucket));
@@ -797,7 +1131,8 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
 
 export default class AntigravityUsageExtension extends Extension {
     enable() {
-        this._indicator = new AntigravityUsageIndicator(this.path);
+        const version = (this.metadata && this.metadata['version-name']) || '2.1.0';
+        this._indicator = new AntigravityUsageIndicator(this.path, version);
         Main.panel.addToStatusArea(this.uuid, this._indicator, 1, 'right');
     }
 

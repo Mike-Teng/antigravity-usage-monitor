@@ -2,14 +2,27 @@ import AntigravityUsageCore
 import Combine
 import Foundation
 import ServiceManagement
+import UserNotifications
 
 @MainActor
 final class UsageViewModel: ObservableObject {
     @Published private(set) var snapshot: UsageSnapshot?
     @Published private(set) var isLoading: Bool = false
+    @Published private(set) var isStale: Bool = false
+    @Published private(set) var lastError: String? = nil
+    @Published private(set) var lastErrorHint: String? = nil
+    @Published private(set) var availableUpdate: ReleaseUpdate? = nil
     @Published var onlyGemini: Bool {
         didSet {
             UserDefaults.standard.set(onlyGemini, forKey: Self.onlyGeminiKey)
+        }
+    }
+    @Published var alertsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(alertsEnabled, forKey: Self.alertsEnabledKey)
+            if alertsEnabled {
+                requestNotificationPermissionIfSafe()
+            }
         }
     }
     @Published var launchAtLogin: Bool = false
@@ -20,6 +33,13 @@ final class UsageViewModel: ObservableObject {
     let intervalSeconds: TimeInterval
 
     private static let onlyGeminiKey = "only_gemini"
+    private static let alertsEnabledKey = "alerts_enabled"
+    private static let lastUpdateCheckKey = "last_update_check_timestamp"
+    private static let updateCheckInterval: TimeInterval = 24 * 60 * 60
+
+    private var lastGoodSnapshot: UsageSnapshot?
+    private var alertTracker = QuotaAlertTracker()
+    private var isCheckingUpdates: Bool = false
     private var refreshTimer: AnyCancellable?
     private var countdownTimer: AnyCancellable?
 
@@ -41,12 +61,23 @@ final class UsageViewModel: ObservableObject {
             self.onlyGemini = true
         }
 
+        if UserDefaults.standard.object(forKey: Self.alertsEnabledKey) != nil {
+            self.alertsEnabled = UserDefaults.standard.bool(forKey: Self.alertsEnabledKey)
+        } else {
+            self.alertsEnabled = true
+        }
+
         if #available(macOS 13.0, *) {
             self.launchAtLogin = SMAppService.mainApp.status == .enabled
         }
 
+        if alertsEnabled {
+            requestNotificationPermissionIfSafe()
+        }
+
         startTimers()
         refresh()
+        checkForUpdatesIfNeeded()
     }
 
     var visibleGroups: [ModelGroupUsage] {
@@ -60,11 +91,19 @@ final class UsageViewModel: ObservableObject {
     }
 
     var menuBarSeverity: UsageSeverity {
-        snapshot?.primarySeverity ?? .ok
+        let base = snapshot?.primarySeverity ?? .ok
+        if isStale {
+            return base == .crit ? .crit : .warn
+        }
+        return base
     }
 
     var isBundledApp: Bool {
         Bundle.main.bundlePath.hasSuffix(".app")
+    }
+
+    private var canUseUserNotifications: Bool {
+        isBundledApp && !isDemo && Bundle.main.bundleIdentifier != nil
     }
 
     var lastUpdatedText: String {
@@ -76,6 +115,10 @@ final class UsageViewModel: ObservableObject {
 
     func toggleFilter() {
         onlyGemini.toggle()
+    }
+
+    func toggleAlerts() {
+        alertsEnabled.toggle()
     }
 
     func syncLaunchAtLoginStatus() {
@@ -116,9 +159,104 @@ final class UsageViewModel: ObservableObject {
                 : UsageParser.fetchUsage(agyPath: binaryPath)
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.snapshot = result
+                self.applyRefreshResult(result)
                 self.now = Date()
                 self.isLoading = false
+            }
+        }
+    }
+
+    private func applyRefreshResult(_ result: UsageSnapshot) {
+        if result.isOK {
+            lastGoodSnapshot = result
+            snapshot = result
+            isStale = false
+            lastError = nil
+            lastErrorHint = nil
+
+            let events = alertTracker.evaluate(result)
+            deliverNotifications(for: events)
+        } else if let cached = lastGoodSnapshot {
+            snapshot = cached
+            isStale = true
+            lastError = result.error
+            lastErrorHint = result.errorHint
+        } else {
+            snapshot = result
+            isStale = false
+            lastError = result.error
+            lastErrorHint = result.errorHint
+        }
+    }
+
+    private func checkForUpdatesIfNeeded() {
+        guard !isDemo, !isCheckingUpdates else { return }
+
+        let nowTs = Date().timeIntervalSince1970
+        let lastCheck = UserDefaults.standard.double(forKey: Self.lastUpdateCheckKey)
+        if lastCheck > 0, (nowTs - lastCheck) < Self.updateCheckInterval {
+            return
+        }
+
+        isCheckingUpdates = true
+        UserDefaults.standard.set(nowTs, forKey: Self.lastUpdateCheckKey)
+        let currentVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.1.0"
+
+        Task.detached(priority: .background) {
+            let update = await UpdateChecker.fetchLatestRelease(currentVersion: currentVersion)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isCheckingUpdates = false
+                if let update {
+                    self.availableUpdate = update
+                }
+            }
+        }
+    }
+
+    private func requestNotificationPermissionIfSafe() {
+        guard canUseUserNotifications else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    private func deliverNotifications(for events: [QuotaAlertEvent]) {
+        guard !events.isEmpty, alertsEnabled, canUseUserNotifications else { return }
+
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            let send = {
+                for event in events {
+                    let content = UNMutableNotificationContent()
+                    switch event.kind {
+                    case .lowQuota:
+                        content.title = "Antigravity Quota Low"
+                        content.body = "\(event.groupName) (\(event.bucketLabel)) is at \(Int(round(event.remainingPercent)))% remaining."
+                    case .recovered:
+                        content.title = "Antigravity Quota Reset"
+                        content.body = "\(event.groupName) (\(event.bucketLabel)) recovered to \(Int(round(event.remainingPercent)))% remaining."
+                    }
+                    content.sound = .default
+                    let kindTag = event.kind == .lowQuota ? "low" : "recovered"
+                    let request = UNNotificationRequest(
+                        identifier: "antigravity.\(event.key).\(kindTag)",
+                        content: content,
+                        trigger: nil
+                    )
+                    center.add(request, withCompletionHandler: nil)
+                }
+            }
+
+            switch settings.authorizationStatus {
+            case .authorized, .provisional:
+                send()
+            case .notDetermined:
+                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    if granted {
+                        send()
+                    }
+                }
+            default:
+                break
             }
         }
     }
@@ -128,6 +266,7 @@ final class UsageViewModel: ObservableObject {
             .autoconnect()
             .sink { [weak self] _ in
                 self?.refresh()
+                self?.checkForUpdatesIfNeeded()
             }
 
         countdownTimer = Timer.publish(every: 30, on: .main, in: .common)

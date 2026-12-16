@@ -129,6 +129,87 @@ final class UsageParserTests: XCTestCase {
         XCTAssertTrue(snap.isOK)
         XCTAssertTrue(snap.isDemo)
         XCTAssertGreaterThanOrEqual(snap.groups.count, 2)
+        XCTAssertEqual(
+            snap.groups[0].description,
+            "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen"
+        )
+        XCTAssertEqual(
+            snap.groups[1].description,
+            "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5"
+        )
+    }
+
+    func testParseGroupDescriptionTrimmingAndEmptyHandling() {
+        let json = """
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "id": "gemini",
+                  "name": "Gemini Models",
+                  "description": "  Models within this group: Gemini 4 Neon, Gemini 4 Carbon  ",
+                  "buckets": [
+                    { "id": "5h", "window": "5h", "remaining_fraction": 0.89 }
+                  ]
+                },
+                {
+                  "id": "blank_desc",
+                  "name": "Blank Desc",
+                  "description": "   \\n\\t  ",
+                  "buckets": [
+                    { "id": "5h", "window": "5h", "remaining_fraction": 0.75 }
+                  ]
+                },
+                {
+                  "id": "no_desc",
+                  "name": "No Desc",
+                  "buckets": [
+                    { "id": "5h", "window": "5h", "remaining_fraction": 0.50 }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """
+
+        let snap = UsageParser.parsePayload(data: Data(json.utf8))
+        XCTAssertTrue(snap.isOK)
+        XCTAssertEqual(snap.groups.count, 3)
+        XCTAssertEqual(
+            snap.groups[0].description,
+            "Models within this group: Gemini 4 Neon, Gemini 4 Carbon"
+        )
+        XCTAssertNil(snap.groups[1].description)
+        XCTAssertNil(snap.groups[2].description)
+    }
+
+    func testBucketFormatTooltipWithAndWithoutResetTime() {
+        let resetDate = ISO8601DateFormatter().date(from: "2026-12-17T02:56:00Z")!
+        let withReset = UsageBucket(
+            id: "5h",
+            label: "5h",
+            remainingFraction: 0.89,
+            resetTime: resetDate
+        )
+        XCTAssertEqual(
+            withReset.formatTooltip(timeZone: TimeZone(secondsFromGMT: 0)!),
+            "Resets Dec 17, 02:56 · Remaining 89.0% · Used 11.0%"
+        )
+
+        let withoutReset = UsageBucket(
+            id: "7d",
+            label: "Weekly",
+            remainingFraction: 1.0,
+            resetTime: nil
+        )
+        XCTAssertEqual(
+            withoutReset.formatTooltip(timeZone: TimeZone(secondsFromGMT: 0)!),
+            "Remaining 100.0% · Used 0.0%"
+        )
     }
 
     func testParseLiveV1532IntegerFractionAndOmittedResetTime() {

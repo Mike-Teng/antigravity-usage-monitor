@@ -5,6 +5,8 @@ import SwiftUI
 struct MenuBarView: View {
     @ObservedObject var viewModel: UsageViewModel
 
+    @State private var isHoveringUpdate = false
+    @State private var isHoveringAlerts = false
     @State private var isHoveringFilter = false
     @State private var isHoveringRefresh = false
     @State private var isHoveringQuit = false
@@ -16,6 +18,9 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 10) {
             headerView
             contentView
+            if viewModel.isStale {
+                staleBannerView
+            }
             footerView
         }
         .padding(12)
@@ -28,7 +33,7 @@ struct MenuBarView: View {
     }
 
     private var headerView: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             AntigravityLogoView()
                 .frame(width: 16, height: 16)
 
@@ -46,7 +51,45 @@ struct MenuBarView: View {
                     .clipShape(Capsule())
             }
 
+            if let update = viewModel.availableUpdate {
+                Button {
+                    NSWorkspace.shared.open(update.url)
+                } label: {
+                    Text("v\(update.version) ↑")
+                        .font(.system(size: 9, weight: .bold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Color(red: 52 / 255, green: 211 / 255, blue: 153 / 255)
+                                .opacity(isHoveringUpdate ? 0.34 : 0.20)
+                        )
+                        .foregroundColor(Color(red: 110 / 255, green: 231 / 255, blue: 183 / 255))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveringUpdate = $0 }
+                .help("Update available: v\(update.version) — Click to download")
+            }
+
             Spacer()
+
+            Button(action: viewModel.toggleAlerts) {
+                Image(systemName: viewModel.alertsEnabled ? "bell.fill" : "bell.slash")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(
+                        viewModel.alertsEnabled
+                            ? (isHoveringAlerts ? .white : Color(red: 203 / 255, green: 213 / 255, blue: 225 / 255))
+                            : (isHoveringAlerts
+                                ? Color(red: 203 / 255, green: 213 / 255, blue: 225 / 255)
+                                : Color(red: 107 / 255, green: 118 / 255, blue: 136 / 255))
+                    )
+                    .frame(width: 22, height: 22)
+                    .background(Color.white.opacity(isHoveringAlerts ? 0.16 : 0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
+            .onHover { isHoveringAlerts = $0 }
+            .help(viewModel.alertsEnabled ? "Low-quota alerts enabled (≤20%)" : "Low-quota alerts muted")
 
             Button(action: viewModel.toggleFilter) {
                 Text(viewModel.onlyGemini ? "Gemini" : "All")
@@ -136,6 +179,30 @@ struct MenuBarView: View {
         }
     }
 
+    private var staleBannerView: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(Color(red: 251 / 255, green: 191 / 255, blue: 36 / 255))
+
+            Text("Offline cache · \(viewModel.lastError ?? "Refresh failed")")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(Color(red: 253 / 255, green: 230 / 255, blue: 138 / 255))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color(red: 251 / 255, green: 191 / 255, blue: 36 / 255).opacity(0.12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(Color(red: 251 / 255, green: 191 / 255, blue: 36 / 255).opacity(0.28), lineWidth: 0.75)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .help(viewModel.lastErrorHint ?? viewModel.lastError ?? "Showing last cached usage data")
+    }
+
     private var footerView: some View {
         HStack(spacing: 8) {
             Toggle(
@@ -183,9 +250,22 @@ private struct GroupCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(group.name)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255))
+            if let description = group.description {
+                HStack(spacing: 4) {
+                    Text(group.name)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255))
+
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 10))
+                        .foregroundColor(Color(red: 139 / 255, green: 149 / 255, blue: 165 / 255).opacity(0.85))
+                }
+                .help(description)
+            } else {
+                Text(group.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255))
+            }
 
             ForEach(group.buckets) { bucket in
                 BucketRowView(bucket: bucket, now: now)
@@ -248,14 +328,8 @@ private struct BucketRowView: View {
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundColor(Color(red: 139 / 255, green: 149 / 255, blue: 165 / 255))
                 .frame(width: 46, alignment: .trailing)
-                .help(
-                    String(
-                        format: "Remaining %.1f%% · Used %.1f%%",
-                        bucket.remainingPercent,
-                        bucket.usedPercent
-                    )
-                )
         }
+        .help(bucket.formatTooltip())
     }
 }
 

@@ -68,16 +68,42 @@ public struct UsageBucket: Identifiable, Sendable, Equatable {
         }
         return "\(max(1, minutes))m"
     }
+
+    public func formatTooltip(
+        timeZone: TimeZone = .current,
+        locale: Locale = Locale(identifier: "en_US_POSIX")
+    ) -> String {
+        let percentages = String(
+            format: "Remaining %.1f%% · Used %.1f%%",
+            remainingPercent,
+            usedPercent
+        )
+        guard let resetTime else {
+            return percentages
+        }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "MMM d, HH:mm"
+        return "Resets \(formatter.string(from: resetTime)) · \(percentages)"
+    }
 }
 
 public struct ModelGroupUsage: Identifiable, Sendable, Equatable {
     public let id: String
     public let name: String
+    public let description: String?
     public let buckets: [UsageBucket]
 
-    public init(id: String, name: String, buckets: [UsageBucket]) {
+    public init(
+        id: String,
+        name: String,
+        description: String? = nil,
+        buckets: [UsageBucket]
+    ) {
         self.id = id
         self.name = name
+        self.description = description
         self.buckets = buckets
     }
 }
