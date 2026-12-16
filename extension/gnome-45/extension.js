@@ -1,0 +1,810 @@
+/* Antigravity Usage Monitor — GNOME Shell Extension (GNOME 45-48 / Ubuntu 24.04+)
+ * Displays 5h & Weekly remaining quotas in the top bar with a full-bleed dark
+ * hover-to-expand card (non-modal so it never flickers or steals focus).
+ */
+
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+import St from 'gi://St';
+
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+
+const REFRESH_INTERVAL_SECONDS = 60;
+const HOVER_POLL_INTERVAL_MS = 150;
+const BAR_TRACK_WIDTH = 130;
+
+function getConfigFile() {
+    const dir = GLib.build_filenamev([
+        GLib.get_home_dir(),
+        '.config',
+        'agy-usage-widget',
+    ]);
+    return {
+        dir,
+        path: GLib.build_filenamev([dir, 'config.json']),
+    };
+}
+
+function loadOnlyGeminiPref() {
+    try {
+        const {path} = getConfigFile();
+        const file = Gio.File.new_for_path(path);
+        const [ok, bytes] = file.load_contents(null);
+        if (ok) {
+            const text = new TextDecoder('utf-8').decode(bytes);
+            const data = JSON.parse(text);
+            if (typeof data.only_gemini === 'boolean') {
+                return data.only_gemini;
+            }
+        }
+    } catch (_e) {
+        // Use default if missing or unreadable
+    }
+    return true;
+}
+
+function saveOnlyGeminiPref(onlyGemini) {
+    try {
+        const {dir, path} = getConfigFile();
+        GLib.mkdir_with_parents(dir, 0o755);
+        let data = {};
+        try {
+            const file = Gio.File.new_for_path(path);
+            const [ok, bytes] = file.load_contents(null);
+            if (ok) {
+                const parsed = JSON.parse(new TextDecoder('utf-8').decode(bytes));
+                if (parsed && typeof parsed === 'object') {
+                    data = parsed;
+                }
+            }
+        } catch (_e) {
+            // Start fresh
+        }
+        data.only_gemini = Boolean(onlyGemini);
+        const out = `${JSON.stringify(data, null, 2)}\n`;
+        GLib.file_set_contents(path, out);
+    } catch (_e) {
+        // Ignore write errors
+    }
+}
+
+function findAgyBinary() {
+    const inPath = GLib.find_program_in_path('agy');
+    if (inPath) {
+        return inPath;
+    }
+    const candidates = [
+        GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'agy']),
+        '/usr/local/bin/agy',
+    ];
+    for (const candidate of candidates) {
+        if (GLib.file_test(candidate, GLib.FileTest.IS_EXECUTABLE)) {
+            return candidate;
+        }
+    }
+    return null;
+}
+
+function clamp01(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) {
+        return 0;
+    }
+    return Math.max(0, Math.min(1, n));
+}
+
+function severityForRemaining(remainingFraction) {
+    const used = 1 - clamp01(remainingFraction);
+    if (used >= 0.85) {
+        return 'crit';
+    }
+    if (used >= 0.60) {
+        return 'warn';
+    }
+    return 'ok';
+}
+
+function normalizeBucketLabel(bucketId, limitType) {
+    const key = `${bucketId || ''} ${limitType || ''}`.toLowerCase();
+    if (key.includes('5h') || key.includes('5_h') || key.includes('5-h') || key.includes('session')) {
+        return {label: '5h', order: 0};
+    }
+    if (key.includes('7d') || key.includes('week')) {
+        return {label: 'Weekly', order: 1};
+    }
+    if (key.includes('24h') || key.includes('1d') || key.includes('day') || key.includes('daily')) {
+        return {label: 'Daily', order: 2};
+    }
+    return {label: bucketId || limitType || 'Quota', order: 9};
+}
+
+function extractRemainingFraction(raw) {
+    if (raw.remaining_fraction !== undefined && raw.remaining_fraction !== null) {
+        return clamp01(raw.remaining_fraction);
+    }
+    if (raw.remainingFraction !== undefined && raw.remainingFraction !== null) {
+        return clamp01(raw.remainingFraction);
+    }
+    if (raw.remaining_percent !== undefined && raw.remaining_percent !== null) {
+        return clamp01(Number(raw.remaining_percent) / 100);
+    }
+    if (raw.used_fraction !== undefined && raw.used_fraction !== null) {
+        return clamp01(1 - Number(raw.used_fraction));
+    }
+    if (raw.used_percent !== undefined && raw.used_percent !== null) {
+        return clamp01(1 - Number(raw.used_percent) / 100);
+    }
+    return null;
+}
+
+function formatCountdown(resetIso, nowMs = Date.now()) {
+    if (!resetIso || typeof resetIso !== 'string') {
+        return '--';
+    }
+    const targetMs = Date.parse(resetIso);
+    if (!Number.isFinite(targetMs)) {
+        return '--';
+    }
+    const deltaSec = Math.floor((targetMs - nowMs) / 1000);
+    if (deltaSec <= 0) {
+        return 'Soon';
+    }
+    const totalMins = Math.floor(deltaSec / 60);
+    const totalHours = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    const days = Math.floor(totalHours / 24);
+    const hours = totalHours % 24;
+
+    if (days > 0) {
+        return `${days}d${hours}h`;
+    }
+    if (hours > 0) {
+        const padded = String(mins).padStart(2, '0');
+        return `${hours}h${padded}m`;
+    }
+    return `${Math.max(1, mins)}m`;
+}
+
+function parseUsagePayload(payload) {
+    if (!payload || typeof payload !== 'object') {
+        return {
+            ok: false,
+            groups: [],
+            error: 'Unexpected output format from agy',
+            errorHint: 'Run `agy usage --json` in terminal to inspect',
+        };
+    }
+
+    const topStatus = String(payload.status || '').toUpperCase();
+    if (topStatus && topStatus !== 'SUCCESS') {
+        return {
+            ok: false,
+            groups: [],
+            error: String(payload.error || payload.message || `agy returned status: ${topStatus}`),
+            errorHint: 'Run `agy login` in a terminal to sign in',
+        };
+    }
+
+    let data = payload;
+    if (payload.command && typeof payload.command === 'object') {
+        const cmdStatus = String(payload.command.status || '').toUpperCase();
+        if (cmdStatus && cmdStatus !== 'SUCCESS') {
+            return {
+                ok: false,
+                groups: [],
+                error: String(payload.command.error || payload.command.message || `agy returned status: ${cmdStatus}`),
+                errorHint: 'Run `agy login` in a terminal to sign in',
+            };
+        }
+        data = (payload.command.data && typeof payload.command.data === 'object')
+            ? payload.command.data
+            : {};
+    } else if (payload.data && typeof payload.data === 'object') {
+        data = payload.data;
+    }
+
+    if (!Array.isArray(data.groups)) {
+        return {
+            ok: false,
+            groups: [],
+            error: 'No usage groups found in output',
+            errorHint: 'Verify `agy usage --json` (CLI >= 1.5.22)',
+        };
+    }
+
+    const groups = [];
+    for (const rawGroup of data.groups) {
+        if (!rawGroup || typeof rawGroup !== 'object' || !Array.isArray(rawGroup.buckets)) {
+            continue;
+        }
+        const id = String(rawGroup.id || rawGroup.name || 'default');
+        const name = String(rawGroup.name || id);
+
+        const parsedBuckets = [];
+        for (const rawBucket of rawGroup.buckets) {
+            if (!rawBucket || typeof rawBucket !== 'object') {
+                continue;
+            }
+            const rem = extractRemainingFraction(rawBucket);
+            if (rem === null) {
+                continue;
+            }
+            const bid = String(rawBucket.id || '');
+            const ltype = String(
+                rawBucket.window || rawBucket.limit_type || rawBucket.limitType || rawBucket.name || ''
+            );
+            const {label, order} = normalizeBucketLabel(bid, ltype);
+            const resetTime = rawBucket.reset_time || rawBucket.resetTime || rawBucket.reset_at || null;
+            parsedBuckets.push({
+                order,
+                bucket: {
+                    id: bid || label.toLowerCase(),
+                    label,
+                    remainingFraction: rem,
+                    resetTime,
+                },
+            });
+        }
+
+        parsedBuckets.sort((a, b) => a.order - b.order);
+        if (parsedBuckets.length > 0) {
+            groups.push({
+                id,
+                name,
+                buckets: parsedBuckets.map(item => item.bucket),
+            });
+        }
+    }
+
+    if (groups.length === 0) {
+        return {
+            ok: false,
+            groups: [],
+            error: 'No quota data returned',
+            errorHint: 'Quota lookup requires a signed-in Google account',
+        };
+    }
+
+    return {ok: true, groups, error: null, errorHint: null};
+}
+
+function filterGroups(groups, onlyGemini) {
+    if (!onlyGemini) {
+        return groups;
+    }
+    return groups.filter(g =>
+        g.id.toLowerCase().includes('gemini') || g.name.toLowerCase().includes('gemini')
+    );
+}
+
+function isPointInsideActor(px, py, actor, padLeft = 0, padRight = 0, padTop = 0, padBottom = 0) {
+    if (!actor || !actor.visible) {
+        return false;
+    }
+    const [ax, ay] = actor.get_transformed_position();
+    const [aw, ah] = actor.get_transformed_size();
+    return (
+        px >= ax - padLeft &&
+        px <= ax + aw + padRight &&
+        py >= ay - padTop &&
+        py <= ay + ah + padBottom
+    );
+}
+
+const AntigravityUsageIndicator = GObject.registerClass(
+class AntigravityUsageIndicator extends PanelMenu.Button {
+    _init(extensionPath) {
+        super._init(0.5, 'Antigravity Usage Monitor', true);
+
+        this._extensionPath = extensionPath;
+        this._onlyGemini = loadOnlyGeminiPref();
+        this._snapshot = null;
+        this._loading = false;
+        this._destroyed = false;
+        this._pollTimerId = 0;
+        this._countdownTimerId = 0;
+        this._hoverPollId = 0;
+        this._outsideTicks = 0;
+
+        this._appGIcon = this._loadAppIcon();
+
+        this._buildPanelButton();
+        this._buildPopupCard();
+        this._setupHoverBehavior();
+
+        this._triggerRefresh();
+        this._pollTimerId = GLib.timeout_add_seconds(
+            GLib.PRIORITY_DEFAULT,
+            REFRESH_INTERVAL_SECONDS,
+            () => {
+                this._triggerRefresh();
+                return GLib.SOURCE_CONTINUE;
+            }
+        );
+        this._countdownTimerId = GLib.timeout_add_seconds(
+            GLib.PRIORITY_DEFAULT,
+            30,
+            () => {
+                if (this._snapshot && this._snapshot.ok) {
+                    this._renderSnapshot(this._snapshot);
+                }
+                return GLib.SOURCE_CONTINUE;
+            }
+        );
+    }
+
+    _loadAppIcon() {
+        try {
+            const iconPath = GLib.build_filenamev([this._extensionPath, 'icon.svg']);
+            if (GLib.file_test(iconPath, GLib.FileTest.EXISTS)) {
+                return Gio.icon_new_for_string(iconPath);
+            }
+        } catch (_e) {
+            // Fallback to status dot only
+        }
+        return null;
+    }
+
+    _buildPanelButton() {
+        const panelBox = new St.BoxLayout({
+            style_class: 'agy-panel-box',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        if (this._appGIcon) {
+            panelBox.add_child(new St.Icon({
+                gicon: this._appGIcon,
+                style_class: 'agy-panel-icon',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+        }
+
+        this._dotLabel = new St.Label({
+            text: '●',
+            style_class: 'agy-panel-dot agy-level-ok',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        panelBox.add_child(this._dotLabel);
+
+        this._panelLabel = new St.Label({
+            text: 'AGY …',
+            style_class: 'agy-panel-label',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        panelBox.add_child(this._panelLabel);
+
+        this.add_child(panelBox);
+    }
+
+    _buildPopupCard() {
+        this._isPopupOpen = false;
+        this._boxPointer = new BoxPointer.BoxPointer(St.Side.TOP);
+        this._boxPointer.style_class = 'agy-popup-boxpointer';
+        this._boxPointer.reactive = true;
+
+        const card = new St.BoxLayout({
+            vertical: true,
+            style_class: 'agy-card',
+            x_expand: true,
+        });
+        card.set_style(
+            'background-color: #181a20; color: #e8ecf2; border-radius: 12px; ' +
+            'border: 1px solid rgba(255, 255, 255, 0.14);'
+        );
+
+        const header = new St.BoxLayout({
+            style_class: 'agy-header',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        if (this._appGIcon) {
+            header.add_child(new St.Icon({
+                gicon: this._appGIcon,
+                style_class: 'agy-header-icon',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+        }
+
+        const title = new St.Label({
+            text: 'Antigravity',
+            style_class: 'agy-title',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        header.add_child(title);
+
+        this._filterBtn = new St.Button({
+            label: this._onlyGemini ? 'Gemini' : 'All',
+            style_class: 'agy-pill-btn',
+            reactive: true,
+            can_focus: true,
+        });
+        this._filterBtn.connect('clicked', () => {
+            this._onlyGemini = !this._onlyGemini;
+            this._filterBtn.label = this._onlyGemini ? 'Gemini' : 'All';
+            saveOnlyGeminiPref(this._onlyGemini);
+            if (this._snapshot) {
+                this._renderSnapshot(this._snapshot);
+            }
+        });
+        header.add_child(this._filterBtn);
+
+        this._refreshBtn = new St.Button({
+            label: '↻',
+            style_class: 'agy-icon-btn',
+            reactive: true,
+            can_focus: true,
+        });
+        this._refreshBtn.connect('clicked', () => {
+            this._triggerRefresh();
+        });
+        header.add_child(this._refreshBtn);
+
+        card.add_child(header);
+
+        this._groupsBox = new St.BoxLayout({
+            vertical: true,
+            style_class: 'agy-groups-box',
+            x_expand: true,
+        });
+        card.add_child(this._groupsBox);
+
+        this._boxPointer.bin.set_child(card);
+
+        Main.layoutManager.addChrome(this._boxPointer, {
+            affectsInputRegion: true,
+            trackFullscreen: true,
+        });
+        this._boxPointer.hide();
+    }
+
+    _openPopup() {
+        if (!this._boxPointer || this._isPopupOpen) {
+            return;
+        }
+        this._isPopupOpen = true;
+        this._boxPointer.setPosition(this, 0.5);
+        this._boxPointer.open(BoxPointer.PopupAnimation.NONE);
+        const parent = this._boxPointer.get_parent();
+        if (parent) {
+            parent.set_child_above_sibling(this._boxPointer, null);
+        }
+        this.add_style_pseudo_class('active');
+        this._outsideTicks = 0;
+        this._ensureHoverWatcher();
+    }
+
+    _closePopup() {
+        this._stopHoverWatcher();
+        this.remove_style_pseudo_class('active');
+        if (this._boxPointer && this._isPopupOpen) {
+            this._isPopupOpen = false;
+            this._boxPointer.close(BoxPointer.PopupAnimation.NONE);
+        }
+    }
+
+    _setupHoverBehavior() {
+        this.reactive = true;
+
+        this.connect('enter-event', () => {
+            this._openPopup();
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        this.connect('button-press-event', () => {
+            if (this._isPopupOpen) {
+                this._closePopup();
+            } else {
+                this._openPopup();
+            }
+            return Clutter.EVENT_STOP;
+        });
+    }
+
+    _ensureHoverWatcher() {
+        if (this._hoverPollId) {
+            return;
+        }
+        this._hoverPollId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            HOVER_POLL_INTERVAL_MS,
+            () => {
+                if (this._destroyed || !this._boxPointer || !this._isPopupOpen) {
+                    this._hoverPollId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+
+                const [px, py] = global.get_pointer();
+                const inPanel = isPointInsideActor(px, py, this, 8, 8, 4, 24);
+                const inMenu = isPointInsideActor(px, py, this._boxPointer, 8, 8, 12, 8);
+
+                if (inPanel || inMenu) {
+                    this._outsideTicks = 0;
+                    return GLib.SOURCE_CONTINUE;
+                }
+
+                this._outsideTicks += 1;
+                if (this._outsideTicks >= 2) {
+                    this._closePopup();
+                    return GLib.SOURCE_REMOVE;
+                }
+                return GLib.SOURCE_CONTINUE;
+            }
+        );
+    }
+
+    _stopHoverWatcher() {
+        if (this._hoverPollId) {
+            GLib.source_remove(this._hoverPollId);
+            this._hoverPollId = 0;
+        }
+    }
+
+    _triggerRefresh() {
+        if (this._loading || this._destroyed) {
+            return;
+        }
+        const binary = findAgyBinary();
+        if (!binary) {
+            this._applySnapshot({
+                ok: false,
+                groups: [],
+                error: 'agy CLI not found',
+                errorHint: 'Install: curl -fsSL https://antigravity.google/cli/install.sh | bash',
+            });
+            return;
+        }
+
+        this._loading = true;
+        this._refreshBtn.reactive = false;
+
+        try {
+            const proc = Gio.Subprocess.new(
+                [binary, 'usage', '--json'],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
+            );
+            proc.communicate_utf8_async(null, null, (source, res) => {
+                if (this._destroyed) {
+                    return;
+                }
+                this._loading = false;
+                this._refreshBtn.reactive = true;
+                try {
+                    const [, stdout, stderr] = source.communicate_utf8_finish(res);
+                    const outText = (stdout || '').trim();
+                    const errText = (stderr || '').trim();
+
+                    if (!source.get_successful() && !outText) {
+                        const lastLine = errText ? errText.split('\n').pop() : 'agy command failed';
+                        this._applySnapshot({
+                            ok: false,
+                            groups: [],
+                            error: lastLine,
+                            errorHint: 'Run `agy login` in a terminal to sign in',
+                        });
+                        return;
+                    }
+
+                    const payload = JSON.parse(outText);
+                    this._applySnapshot(parseUsagePayload(payload));
+                } catch (_err) {
+                    this._applySnapshot({
+                        ok: false,
+                        groups: [],
+                        error: 'Failed to parse JSON from agy',
+                        errorHint: 'Run `agy usage --json` in a terminal to inspect',
+                    });
+                }
+            });
+        } catch (err) {
+            this._loading = false;
+            this._refreshBtn.reactive = true;
+            this._applySnapshot({
+                ok: false,
+                groups: [],
+                error: `Failed to run agy: ${err.message}`,
+                errorHint: 'Check ~/.local/bin/agy permissions',
+            });
+        }
+    }
+
+    _applySnapshot(snapshot) {
+        this._snapshot = snapshot;
+        this._updatePanelSummary(snapshot);
+        this._renderSnapshot(snapshot);
+    }
+
+    _updatePanelSummary(snapshot) {
+        this._dotLabel.remove_style_class_name('agy-level-ok');
+        this._dotLabel.remove_style_class_name('agy-level-warn');
+        this._dotLabel.remove_style_class_name('agy-level-crit');
+
+        if (!snapshot.ok) {
+            this._dotLabel.add_style_class_name('agy-level-warn');
+            this._panelLabel.text = 'AGY !';
+            return;
+        }
+
+        const primary = filterGroups(snapshot.groups, true)[0] || snapshot.groups[0];
+        if (!primary) {
+            this._dotLabel.add_style_class_name('agy-level-ok');
+            this._panelLabel.text = 'AGY';
+            return;
+        }
+
+        const fiveH = primary.buckets.find(b => b.label === '5h');
+        const weekly = primary.buckets.find(b => b.label === 'Weekly');
+
+        const severities = primary.buckets.map(b => severityForRemaining(b.remainingFraction));
+        let worst = 'ok';
+        if (severities.includes('crit')) {
+            worst = 'crit';
+        } else if (severities.includes('warn')) {
+            worst = 'warn';
+        }
+        this._dotLabel.add_style_class_name(`agy-level-${worst}`);
+
+        if (fiveH && weekly) {
+            const p5 = Math.round(fiveH.remainingFraction * 100);
+            const pw = Math.round(weekly.remainingFraction * 100);
+            this._panelLabel.text = `${p5}% · ${pw}%`;
+        } else if (fiveH) {
+            this._panelLabel.text = `5h ${Math.round(fiveH.remainingFraction * 100)}%`;
+        } else if (weekly) {
+            this._panelLabel.text = `W ${Math.round(weekly.remainingFraction * 100)}%`;
+        } else {
+            this._panelLabel.text = 'AGY';
+        }
+    }
+
+    _renderSnapshot(snapshot) {
+        this._groupsBox.destroy_all_children();
+
+        if (!snapshot.ok) {
+            const errBox = new St.BoxLayout({
+                vertical: true,
+                style_class: 'agy-group-box',
+                x_expand: true,
+            });
+            const errTitle = new St.Label({
+                text: snapshot.error || 'Failed to load usage',
+                style_class: 'agy-error-title',
+            });
+            errTitle.clutter_text.line_wrap = true;
+            errBox.add_child(errTitle);
+
+            if (snapshot.errorHint) {
+                const errHint = new St.Label({
+                    text: snapshot.errorHint,
+                    style_class: 'agy-error-hint',
+                });
+                errHint.clutter_text.line_wrap = true;
+                errBox.add_child(errHint);
+            }
+            this._groupsBox.add_child(errBox);
+            return;
+        }
+
+        const visible = filterGroups(snapshot.groups, this._onlyGemini);
+        if (visible.length === 0) {
+            const emptyBox = new St.BoxLayout({
+                vertical: true,
+                style_class: 'agy-group-box',
+                x_expand: true,
+            });
+            emptyBox.add_child(new St.Label({
+                text: 'No Gemini model group found',
+                style_class: 'agy-error-hint',
+            }));
+            this._groupsBox.add_child(emptyBox);
+            return;
+        }
+
+        for (const group of visible) {
+            this._groupsBox.add_child(this._buildGroupBox(group));
+        }
+    }
+
+    _buildGroupBox(group) {
+        const box = new St.BoxLayout({
+            vertical: true,
+            style_class: 'agy-group-box',
+            x_expand: true,
+        });
+
+        box.add_child(new St.Label({
+            text: group.name,
+            style_class: 'agy-group-title',
+        }));
+
+        for (const bucket of group.buckets) {
+            box.add_child(this._buildBucketRow(bucket));
+        }
+
+        return box;
+    }
+
+    _buildBucketRow(bucket) {
+        const row = new St.BoxLayout({
+            style_class: 'agy-bucket-row',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        row.add_child(new St.Label({
+            text: bucket.label,
+            style_class: 'agy-bucket-label',
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+
+        const sev = severityForRemaining(bucket.remainingFraction);
+        const fillWidth = Math.max(4, Math.round(BAR_TRACK_WIDTH * bucket.remainingFraction));
+
+        const track = new St.BoxLayout({
+            style_class: 'agy-bar-track',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const fill = new St.Widget({
+            style_class: `agy-bar-fill agy-fill-${sev}`,
+            width: fillWidth,
+            x_expand: false,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        track.add_child(fill);
+        row.add_child(track);
+
+        const pctValue = Math.round(bucket.remainingFraction * 100);
+        row.add_child(new St.Label({
+            text: `${pctValue}%`,
+            style_class: `agy-pct agy-level-${sev}`,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+
+        row.add_child(new St.Label({
+            text: formatCountdown(bucket.resetTime),
+            style_class: 'agy-reset',
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+
+        return row;
+    }
+
+    destroy() {
+        this._destroyed = true;
+        this._stopHoverWatcher();
+        if (this._pollTimerId) {
+            GLib.source_remove(this._pollTimerId);
+            this._pollTimerId = 0;
+        }
+        if (this._countdownTimerId) {
+            GLib.source_remove(this._countdownTimerId);
+            this._countdownTimerId = 0;
+        }
+        if (this._boxPointer) {
+            Main.layoutManager.removeChrome(this._boxPointer);
+            this._boxPointer.destroy();
+            this._boxPointer = null;
+        }
+        super.destroy();
+    }
+});
+
+export default class AntigravityUsageExtension extends Extension {
+    enable() {
+        this._indicator = new AntigravityUsageIndicator(this.path);
+        Main.panel.addToStatusArea(this.uuid, this._indicator, 1, 'right');
+    }
+
+    disable() {
+        if (this._indicator) {
+            this._indicator.destroy();
+            this._indicator = null;
+        }
+    }
+}

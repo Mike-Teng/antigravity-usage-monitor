@@ -1,6 +1,6 @@
-/* Antigravity Usage Monitor — GNOME Shell Extension (GNOME 42-44)
+/* Antigravity Usage Monitor — GNOME Shell Extension (GNOME 42-44 / Ubuntu 22.04)
  * Displays 5h & Weekly remaining quotas in the top bar with a full-bleed dark
- * hover-to-expand card (non-modal so it never flickers or steals IDE focus).
+ * hover-to-expand card (non-modal so it never flickers or steals focus).
  */
 
 'use strict';
@@ -139,7 +139,7 @@ function extractRemainingFraction(raw) {
     return null;
 }
 
-function formatCountdown(resetIso) {
+function formatCountdown(resetIso, nowMs = Date.now()) {
     if (!resetIso || typeof resetIso !== 'string') {
         return '--';
     }
@@ -147,7 +147,7 @@ function formatCountdown(resetIso) {
     if (!Number.isFinite(targetMs)) {
         return '--';
     }
-    const deltaSec = Math.floor((targetMs - Date.now()) / 1000);
+    const deltaSec = Math.floor((targetMs - nowMs) / 1000);
     if (deltaSec <= 0) {
         return 'Soon';
     }
@@ -296,8 +296,6 @@ function isPointInsideActor(px, py, actor, padLeft = 0, padRight = 0, padTop = 0
 const AntigravityUsageIndicator = GObject.registerClass(
 class AntigravityUsageIndicator extends PanelMenu.Button {
     _init(extensionPath) {
-        // dontCreateMenu = true avoids Main.panel.menuManager modal grabs
-        // (eliminates `Error: incorrect pop`, focus stealing, and hover flicker)
         super._init(0.5, 'Antigravity Usage Monitor', true);
 
         this._extensionPath = extensionPath;
@@ -396,7 +394,6 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             'border: 1px solid rgba(255, 255, 255, 0.14);'
         );
 
-        // Header row matching app.py
         const header = new St.BoxLayout({
             style_class: 'agy-header',
             x_expand: true,
@@ -448,7 +445,6 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
 
         card.add_child(header);
 
-        // Dynamic groups container
         this._groupsBox = new St.BoxLayout({
             vertical: true,
             style_class: 'agy-groups-box',
@@ -458,7 +454,6 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
 
         this._boxPointer.bin.set_child(card);
 
-        // Register in Wayland chrome input region so hover & clicks work without modal grab
         Main.layoutManager.addChrome(this._boxPointer, {
             affectsInputRegion: true,
             trackFullscreen: true,
@@ -523,7 +518,6 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
                 }
 
                 const [px, py] = global.get_pointer();
-                // Generous bottom padding on panel button bridges the gap to popup
                 const inPanel = isPointInsideActor(px, py, this, 8, 8, 4, 24);
                 const inMenu = isPointInsideActor(px, py, this._boxPointer, 8, 8, 12, 8);
 
