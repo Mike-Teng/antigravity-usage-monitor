@@ -234,6 +234,7 @@ class UsageWidgetWindow(Gtk.ApplicationWindow):
         self.set_decorated(False)
         self.set_resizable(False)
         self.set_default_size(270, -1)
+        self.set_icon_name(APP_ID)
         self.add_css_class("agy-widget")
 
         self._build_ui()
