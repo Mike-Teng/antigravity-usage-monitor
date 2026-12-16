@@ -391,6 +391,10 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             style_class: 'agy-card',
             x_expand: true,
         });
+        card.set_style(
+            'background-color: #181a20; color: #e8ecf2; border-radius: 12px; ' +
+            'border: 1px solid rgba(255, 255, 255, 0.14);'
+        );
 
         // Header row matching app.py
         const header = new St.BoxLayout({
