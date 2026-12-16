@@ -31,27 +31,22 @@
     color: #f87171;
 }
 
-/* Force dark popup card matching app.py even on Ubuntu light themes */
-.agy-menu-item {
-    padding: 0;
-    margin: 0;
-    background-color: transparent;
-}
-
-.agy-menu-item:hover,
-.agy-menu-item:focus,
-.agy-menu-item:active {
-    background-color: transparent;
+/* Full-bleed dark BoxPointer card (zero white border on Ubuntu light theme) */
+.agy-popup-boxpointer {
+    -arrow-rise: 6px;
+    -arrow-base: 14px;
+    -arrow-background-color: #181a20;
+    -arrow-border-color: rgba(255, 255, 255, 0.14);
+    -arrow-border-width: 1px;
+    -arrow-border-radius: 12px;
 }
 
 .agy-card {
     width: 344px;
     padding: 12px 14px;
     spacing: 10px;
-    background-color: #181a20;
+    background-color: transparent;
     color: #e8ecf2;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .agy-header {

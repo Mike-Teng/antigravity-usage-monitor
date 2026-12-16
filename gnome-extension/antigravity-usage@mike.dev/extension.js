@@ -1,17 +1,18 @@
 /* Antigravity Usage Monitor — GNOME Shell Extension (GNOME 42-44)
- * Displays 5h & Weekly remaining quotas in the top bar with hover-to-expand card.
+ * Displays 5h & Weekly remaining quotas in the top bar with a full-bleed dark
+ * hover-to-expand card (non-modal so it never flickers or steals IDE focus).
  */
 
 'use strict';
 
 const { Clutter, Gio, GLib, GObject, St } = imports.gi;
 const ExtensionUtils = imports.misc.extensionUtils;
+const BoxPointer = imports.ui.boxpointer;
 const Main = imports.ui.main;
 const PanelMenu = imports.ui.panelMenu;
-const PopupMenu = imports.ui.popupMenu;
 
 const REFRESH_INTERVAL_SECONDS = 60;
-const HOVER_POLL_INTERVAL_MS = 160;
+const HOVER_POLL_INTERVAL_MS = 150;
 const BAR_TRACK_WIDTH = 130;
 
 function getConfigFile() {
@@ -278,24 +279,26 @@ function filterGroups(groups, onlyGemini) {
     );
 }
 
-function isPointInsideActor(px, py, actor, padX = 0, padY = 0) {
+function isPointInsideActor(px, py, actor, padLeft = 0, padRight = 0, padTop = 0, padBottom = 0) {
     if (!actor || !actor.visible) {
         return false;
     }
     const [ax, ay] = actor.get_transformed_position();
     const [aw, ah] = actor.get_transformed_size();
     return (
-        px >= ax - padX &&
-        px <= ax + aw + padX &&
-        py >= ay - padY &&
-        py <= ay + ah + padY
+        px >= ax - padLeft &&
+        px <= ax + aw + padRight &&
+        py >= ay - padTop &&
+        py <= ay + ah + padBottom
     );
 }
 
 const AntigravityUsageIndicator = GObject.registerClass(
 class AntigravityUsageIndicator extends PanelMenu.Button {
     _init(extensionPath) {
-        super._init(0.5, 'Antigravity Usage Monitor', false);
+        // dontCreateMenu = true avoids Main.panel.menuManager modal grabs
+        // (eliminates `Error: incorrect pop`, focus stealing, and hover flicker)
+        super._init(0.5, 'Antigravity Usage Monitor', true);
 
         this._extensionPath = extensionPath;
         this._onlyGemini = loadOnlyGeminiPref();
@@ -378,16 +381,10 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
     }
 
     _buildPopupCard() {
-        // Override GNOME Shell's light popup box padding/chrome with our dark card
-        this.menu.box.set_style(
-            'background-color: transparent; border: none; box-shadow: none; padding: 0;'
-        );
-
-        const cardItem = new PopupMenu.PopupBaseMenuItem({
-            reactive: false,
-            can_focus: false,
-            style_class: 'agy-menu-item',
-        });
+        this._isPopupOpen = false;
+        this._boxPointer = new BoxPointer.BoxPointer(St.Side.TOP);
+        this._boxPointer.style_class = 'agy-popup-boxpointer';
+        this._boxPointer.reactive = true;
 
         const card = new St.BoxLayout({
             vertical: true,
@@ -455,31 +452,56 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         });
         card.add_child(this._groupsBox);
 
-        cardItem.add_child(card);
-        this.menu.addMenuItem(cardItem);
+        this._boxPointer.bin.set_child(card);
+
+        // Register in Wayland chrome input region so hover & clicks work without modal grab
+        Main.layoutManager.addChrome(this._boxPointer, {
+            affectsInputRegion: true,
+            trackFullscreen: true,
+        });
+        this._boxPointer.hide();
+    }
+
+    _openPopup() {
+        if (!this._boxPointer || this._isPopupOpen) {
+            return;
+        }
+        this._isPopupOpen = true;
+        this._boxPointer.setPosition(this, 0.5);
+        this._boxPointer.open(BoxPointer.PopupAnimation.NONE);
+        const parent = this._boxPointer.get_parent();
+        if (parent) {
+            parent.set_child_above_sibling(this._boxPointer, null);
+        }
+        this.add_style_pseudo_class('active');
+        this._outsideTicks = 0;
+        this._ensureHoverWatcher();
+    }
+
+    _closePopup() {
+        this._stopHoverWatcher();
+        this.remove_style_pseudo_class('active');
+        if (this._boxPointer && this._isPopupOpen) {
+            this._isPopupOpen = false;
+            this._boxPointer.close(BoxPointer.PopupAnimation.NONE);
+        }
     }
 
     _setupHoverBehavior() {
         this.reactive = true;
 
-        // Open immediately when pointer enters top bar indicator
         this.connect('enter-event', () => {
-            if (!this.menu.isOpen) {
-                this.menu.open(false);
-            }
-            this._outsideTicks = 0;
-            this._ensureHoverWatcher();
+            this._openPopup();
             return Clutter.EVENT_PROPAGATE;
         });
 
-        // Also start watcher if opened via click
-        this.menu.connect('open-state-changed', (_menu, isOpen) => {
-            if (isOpen) {
-                this._outsideTicks = 0;
-                this._ensureHoverWatcher();
+        this.connect('button-press-event', () => {
+            if (this._isPopupOpen) {
+                this._closePopup();
             } else {
-                this._stopHoverWatcher();
+                this._openPopup();
             }
+            return Clutter.EVENT_STOP;
         });
     }
 
@@ -491,14 +513,15 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             GLib.PRIORITY_DEFAULT,
             HOVER_POLL_INTERVAL_MS,
             () => {
-                if (this._destroyed || !this.menu.isOpen) {
+                if (this._destroyed || !this._boxPointer || !this._isPopupOpen) {
                     this._hoverPollId = 0;
                     return GLib.SOURCE_REMOVE;
                 }
 
                 const [px, py] = global.get_pointer();
-                const inPanel = isPointInsideActor(px, py, this, 6, 12);
-                const inMenu = isPointInsideActor(px, py, this.menu.actor, 8, 12);
+                // Generous bottom padding on panel button bridges the gap to popup
+                const inPanel = isPointInsideActor(px, py, this, 8, 8, 4, 24);
+                const inMenu = isPointInsideActor(px, py, this._boxPointer, 8, 8, 12, 8);
 
                 if (inPanel || inMenu) {
                     this._outsideTicks = 0;
@@ -506,10 +529,8 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
                 }
 
                 this._outsideTicks += 1;
-                // Require 2 consecutive ticks (~320ms) outside before collapsing
                 if (this._outsideTicks >= 2) {
-                    this.menu.close(true);
-                    this._hoverPollId = 0;
+                    this._closePopup();
                     return GLib.SOURCE_REMOVE;
                 }
                 return GLib.SOURCE_CONTINUE;
@@ -764,6 +785,11 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         if (this._countdownTimerId) {
             GLib.source_remove(this._countdownTimerId);
             this._countdownTimerId = 0;
+        }
+        if (this._boxPointer) {
+            Main.layoutManager.removeChrome(this._boxPointer);
+            this._boxPointer.destroy();
+            this._boxPointer = null;
         }
         super.destroy();
     }
