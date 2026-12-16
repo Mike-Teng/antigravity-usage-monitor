@@ -7,6 +7,7 @@ import argparse
 from datetime import datetime
 import json
 from pathlib import Path
+import shutil
 import sys
 import threading
 
@@ -26,7 +27,10 @@ from usage_parser import (  # noqa: E402
 )
 
 APP_ID = "dev.mike.AgyUsageWidget"
+VERSION = "1.0.0"
 CONFIG_PATH = Path.home() / ".config" / "agy-usage-widget" / "config.json"
+AUTOSTART_DIR = Path.home() / ".config" / "autostart"
+AUTOSTART_FILE = AUTOSTART_DIR / f"{APP_ID}.desktop"
 
 BASE_WIDTH = 340
 MIN_SCALE = 0.75
@@ -703,9 +707,46 @@ class AgyUsageApplication(Gtk.Application):
         self._window.present()
 
 
+def configure_autostart(enable: bool) -> int:
+    """Enable or disable desktop autostart for the current user."""
+    if enable:
+        AUTOSTART_DIR.mkdir(parents=True, exist_ok=True)
+        cmd = shutil.which("agy-usage-widget") or f"python3 {Path(__file__).resolve()}"
+        desktop_entry = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Antigravity Usage\n"
+            "Comment=Compact floating widget for Antigravity 5h & Weekly usage\n"
+            f"Exec={cmd}\n"
+            f"Icon={APP_ID}\n"
+            "Terminal=false\n"
+            "Categories=Utility;\n"
+            f"StartupWMClass={APP_ID}\n"
+        )
+        AUTOSTART_FILE.write_text(desktop_entry, encoding="utf-8")
+        print(f"Autostart enabled: {AUTOSTART_FILE}")
+        return 0
+
+    removed = False
+    for path in (AUTOSTART_FILE, AUTOSTART_DIR / "agy-usage-widget.desktop"):
+        if path.exists():
+            path.unlink()
+            print(f"Autostart disabled (removed {path})")
+            removed = True
+    if not removed:
+        print("Autostart is already disabled.")
+    return 0
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Compact GTK4 floating widget for Antigravity 5h & Weekly usage."
+        prog="agy-usage-widget",
+        description="Compact GTK4 floating widget for Antigravity 5h & Weekly usage.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {VERSION}",
     )
     parser.add_argument(
         "--interval",
@@ -724,6 +765,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         help="Explicit path to the `agy` CLI binary.",
     )
+    parser.add_argument(
+        "--autostart",
+        choices=("on", "off"),
+        default=None,
+        help="Enable or disable autostart on desktop login, then exit.",
+    )
     filter_group = parser.add_mutually_exclusive_group()
     filter_group.add_argument(
         "--only-gemini",
@@ -740,6 +787,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    if args.autostart is not None:
+        return configure_autostart(args.autostart == "on")
     only_gemini: bool | None = None
     if args.only_gemini:
         only_gemini = True
