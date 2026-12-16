@@ -5,13 +5,14 @@
 'use strict';
 
 const { Clutter, Gio, GLib, GObject, St } = imports.gi;
+const ExtensionUtils = imports.misc.extensionUtils;
 const Main = imports.ui.main;
 const PanelMenu = imports.ui.panelMenu;
 const PopupMenu = imports.ui.popupMenu;
 
 const REFRESH_INTERVAL_SECONDS = 60;
-const HOVER_CLOSE_DELAY_MS = 220;
-const BAR_TRACK_WIDTH = 118;
+const HOVER_POLL_INTERVAL_MS = 160;
+const BAR_TRACK_WIDTH = 130;
 
 function getConfigFile() {
     const dir = GLib.build_filenamev([
@@ -277,20 +278,36 @@ function filterGroups(groups, onlyGemini) {
     );
 }
 
+function isPointInsideActor(px, py, actor, padX = 0, padY = 0) {
+    if (!actor || !actor.visible) {
+        return false;
+    }
+    const [ax, ay] = actor.get_transformed_position();
+    const [aw, ah] = actor.get_transformed_size();
+    return (
+        px >= ax - padX &&
+        px <= ax + aw + padX &&
+        py >= ay - padY &&
+        py <= ay + ah + padY
+    );
+}
+
 const AntigravityUsageIndicator = GObject.registerClass(
 class AntigravityUsageIndicator extends PanelMenu.Button {
-    _init() {
+    _init(extensionPath) {
         super._init(0.5, 'Antigravity Usage Monitor', false);
 
+        this._extensionPath = extensionPath;
         this._onlyGemini = loadOnlyGeminiPref();
         this._snapshot = null;
         this._loading = false;
         this._destroyed = false;
         this._pollTimerId = 0;
         this._countdownTimerId = 0;
-        this._closeTimerId = 0;
-        this._pointerInPanel = false;
-        this._pointerInMenu = false;
+        this._hoverPollId = 0;
+        this._outsideTicks = 0;
+
+        this._appGIcon = this._loadAppIcon();
 
         this._buildPanelButton();
         this._buildPopupCard();
@@ -317,11 +334,31 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         );
     }
 
+    _loadAppIcon() {
+        try {
+            const iconPath = GLib.build_filenamev([this._extensionPath, 'icon.svg']);
+            if (GLib.file_test(iconPath, GLib.FileTest.EXISTS)) {
+                return Gio.icon_new_for_string(iconPath);
+            }
+        } catch (_e) {
+            // Fallback to status dot only
+        }
+        return null;
+    }
+
     _buildPanelButton() {
         const panelBox = new St.BoxLayout({
             style_class: 'agy-panel-box',
             y_align: Clutter.ActorAlign.CENTER,
         });
+
+        if (this._appGIcon) {
+            panelBox.add_child(new St.Icon({
+                gicon: this._appGIcon,
+                style_class: 'agy-panel-icon',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+        }
 
         this._dotLabel = new St.Label({
             text: '●',
@@ -341,9 +378,15 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
     }
 
     _buildPopupCard() {
+        // Override GNOME Shell's light popup box padding/chrome with our dark card
+        this.menu.box.set_style(
+            'background-color: transparent; border: none; box-shadow: none; padding: 0;'
+        );
+
         const cardItem = new PopupMenu.PopupBaseMenuItem({
             reactive: false,
             can_focus: false,
+            style_class: 'agy-menu-item',
         });
 
         const card = new St.BoxLayout({
@@ -352,12 +395,20 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             x_expand: true,
         });
 
-        // Header row
+        // Header row matching app.py
         const header = new St.BoxLayout({
             style_class: 'agy-header',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
+
+        if (this._appGIcon) {
+            header.add_child(new St.Icon({
+                gicon: this._appGIcon,
+                style_class: 'agy-header-icon',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+        }
 
         const title = new St.Label({
             text: 'Antigravity',
@@ -410,56 +461,67 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
 
     _setupHoverBehavior() {
         this.reactive = true;
-        this.menu.box.reactive = true;
 
+        // Open immediately when pointer enters top bar indicator
         this.connect('enter-event', () => {
-            this._pointerInPanel = true;
-            this._cancelScheduledClose();
             if (!this.menu.isOpen) {
-                this.menu.open(true);
+                this.menu.open(false);
             }
+            this._outsideTicks = 0;
+            this._ensureHoverWatcher();
             return Clutter.EVENT_PROPAGATE;
         });
 
-        this.connect('leave-event', () => {
-            this._pointerInPanel = false;
-            this._scheduleCloseIfOutside();
-            return Clutter.EVENT_PROPAGATE;
-        });
-
-        this.menu.box.connect('enter-event', () => {
-            this._pointerInMenu = true;
-            this._cancelScheduledClose();
-            return Clutter.EVENT_PROPAGATE;
-        });
-
-        this.menu.box.connect('leave-event', () => {
-            this._pointerInMenu = false;
-            this._scheduleCloseIfOutside();
-            return Clutter.EVENT_PROPAGATE;
+        // Also start watcher if opened via click
+        this.menu.connect('open-state-changed', (_menu, isOpen) => {
+            if (isOpen) {
+                this._outsideTicks = 0;
+                this._ensureHoverWatcher();
+            } else {
+                this._stopHoverWatcher();
+            }
         });
     }
 
-    _cancelScheduledClose() {
-        if (this._closeTimerId) {
-            GLib.source_remove(this._closeTimerId);
-            this._closeTimerId = 0;
+    _ensureHoverWatcher() {
+        if (this._hoverPollId) {
+            return;
         }
-    }
-
-    _scheduleCloseIfOutside() {
-        this._cancelScheduledClose();
-        this._closeTimerId = GLib.timeout_add(
+        this._hoverPollId = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT,
-            HOVER_CLOSE_DELAY_MS,
+            HOVER_POLL_INTERVAL_MS,
             () => {
-                this._closeTimerId = 0;
-                if (!this._pointerInPanel && !this._pointerInMenu && this.menu.isOpen) {
-                    this.menu.close(true);
+                if (this._destroyed || !this.menu.isOpen) {
+                    this._hoverPollId = 0;
+                    return GLib.SOURCE_REMOVE;
                 }
-                return GLib.SOURCE_REMOVE;
+
+                const [px, py] = global.get_pointer();
+                const inPanel = isPointInsideActor(px, py, this, 6, 12);
+                const inMenu = isPointInsideActor(px, py, this.menu.actor, 8, 12);
+
+                if (inPanel || inMenu) {
+                    this._outsideTicks = 0;
+                    return GLib.SOURCE_CONTINUE;
+                }
+
+                this._outsideTicks += 1;
+                // Require 2 consecutive ticks (~320ms) outside before collapsing
+                if (this._outsideTicks >= 2) {
+                    this.menu.close(true);
+                    this._hoverPollId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                return GLib.SOURCE_CONTINUE;
             }
         );
+    }
+
+    _stopHoverWatcher() {
+        if (this._hoverPollId) {
+            GLib.source_remove(this._hoverPollId);
+            this._hoverPollId = 0;
+        }
     }
 
     _triggerRefresh() {
@@ -694,7 +756,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
 
     destroy() {
         this._destroyed = true;
-        this._cancelScheduledClose();
+        this._stopHoverWatcher();
         if (this._pollTimerId) {
             GLib.source_remove(this._pollTimerId);
             this._pollTimerId = 0;
@@ -714,7 +776,8 @@ function init() {
 }
 
 function enable() {
-    _indicator = new AntigravityUsageIndicator();
+    const ext = ExtensionUtils.getCurrentExtension();
+    _indicator = new AntigravityUsageIndicator(ext.path);
     Main.panel.addToStatusArea('antigravity-usage-indicator', _indicator, 1, 'right');
 }
 
