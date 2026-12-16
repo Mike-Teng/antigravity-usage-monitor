@@ -749,15 +749,14 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         const sev = severityForRemaining(bucket.remainingFraction);
         const fillWidth = Math.max(4, Math.round(BAR_TRACK_WIDTH * bucket.remainingFraction));
 
-        const track = new St.Widget({
+        const track = new St.BoxLayout({
             style_class: 'agy-bar-track',
-            layout_manager: new Clutter.BinLayout(),
             y_align: Clutter.ActorAlign.CENTER,
         });
         const fill = new St.Widget({
             style_class: `agy-bar-fill agy-fill-${sev}`,
             width: fillWidth,
-            x_align: Clutter.ActorAlign.START,
+            x_expand: false,
             y_align: Clutter.ActorAlign.CENTER,
         });
         track.add_child(fill);
