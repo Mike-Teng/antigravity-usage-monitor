@@ -1,0 +1,12 @@
+{
+  "uuid": "antigravity-usage@mike.dev",
+  "name": "Antigravity Usage Monitor",
+  "description": "Displays Google Antigravity 5h and Weekly remaining quota in the GNOME top bar with a hover-to-expand dark card.",
+  "shell-version": [
+    "42",
+    "43",
+    "44"
+  ],
+  "version": 2,
+  "url": "https://github.com/Mike-Teng/ubuntu-antigravity-usage"
+}

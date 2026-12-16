@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Package version (e.g. 1.0.0)"
+        description: "Package version (e.g. 2.0.0)"
         required: false
-        default: "1.0.0"
+        default: "2.0.0"
 
 permissions:
   contents: write
@@ -21,8 +21,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run unit tests
-        run: python3 -m unittest discover -v
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run extension unit & syntax tests (GNOME 42-48)
+        run: node tests/test_extension.mjs
 
       - name: Determine package version
         id: meta
@@ -30,7 +35,7 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             RAW_VER="${GITHUB_REF_NAME}"
           else
-            RAW_VER="${{ github.event.inputs.version || '1.0.0' }}"
+            RAW_VER="${{ github.event.inputs.version || '2.0.0' }}"
           fi
           VER="${RAW_VER#v}"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
