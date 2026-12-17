@@ -39,10 +39,10 @@ func makeGradient(_ stops: [(CGFloat, CGColor)]) -> CGGradient {
     return CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations)!
 }
 
-// Map SVG 256x256 (content rect 12..244, 232x232) into macOS HIG 824x824 squircle (100..924)
-func svgPt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-    let scale = 824.0 / 232.0
-    return CGPoint(x: 100.0 + (x - 12.0) * scale, y: 100.0 + (y - 12.0) * scale)
+// Map 16x16 MenuBarStatusIcon coordinates (content rect 1..15, 14x14) into macOS HIG 824x824 squircle (100..924)
+func iconPt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+    let scale = 824.0 / 14.0
+    return CGPoint(x: 100.0 + (x - 1.0) * scale, y: 100.0 + (y - 1.0) * scale)
 }
 
 func renderIcon(pixels: Int) throws -> Data {
@@ -70,7 +70,6 @@ func renderIcon(pixels: Int) throws -> Data {
     NSGraphicsContext.current = nsCtx
     let ctx = nsCtx.cgContext
 
-    // Ensure full transparent canvas
     ctx.clear(CGRect(x: 0, y: 0, width: pixels, height: pixels))
 
     let scale = CGFloat(pixels) / 1024.0
@@ -99,12 +98,11 @@ func renderIcon(pixels: Int) throws -> Data {
     ctx.fillPath()
     ctx.restoreGState()
 
-    // 2. Clip inside squircle for background, glow, gauge ring, and arch
+    // 2. Dark linear background gradient inside squircle (#222733 -> #181b24 -> #11141b)
     ctx.saveGState()
     ctx.addPath(squirclePath)
     ctx.clip()
 
-    // Dark linear background gradient (#222733 -> #181b24 -> #11141b)
     let bgGrad = makeGradient([
         (0.0, srgbColor(34, 39, 51)),
         (0.55, srgbColor(24, 27, 36)),
@@ -117,143 +115,61 @@ func renderIcon(pixels: Int) throws -> Data {
         options: []
     )
 
-    // Subtle radial ambient glow behind the arch
-    let glowGrad = makeGradient([
-        (0.0, srgbColor(49, 134, 255, 0.22)),
-        (0.55, srgbColor(0, 185, 92, 0.08)),
-        (1.0, srgbColor(24, 27, 36, 0.0))
-    ])
-    ctx.drawRadialGradient(
-        glowGrad,
-        startCenter: CGPoint(x: 512, y: 492),
-        startRadius: 0,
-        endCenter: CGPoint(x: 512, y: 492),
-        endRadius: 320,
-        options: []
-    )
-
-    // 3. Full 360° gauge track ring
-    let svgScale = 824.0 / 232.0
-    let ringRadius: CGFloat = 86.0 * svgScale
-    let ringWidth: CGFloat = 14.0 * svgScale
-
-    ctx.saveGState()
-    ctx.addArc(
-        center: CGPoint(x: 512, y: 512),
-        radius: ringRadius,
-        startAngle: 0,
-        endAngle: 2.0 * .pi,
-        clockwise: false
-    )
-    ctx.setLineWidth(ringWidth)
-    ctx.setStrokeColor(srgbColor(255, 255, 255, 0.09))
-    ctx.strokePath()
-    ctx.restoreGState()
-
-    // 4. Active 76% quota arc starting at 12 o'clock clockwise
-    let arcPath = CGMutablePath()
-    arcPath.addArc(
-        center: CGPoint(x: 512, y: 512),
-        radius: ringRadius,
-        startAngle: -.pi / 2.0,
-        endAngle: -.pi / 2.0 + 2.0 * .pi * 0.76,
-        clockwise: false
-    )
-    let strokedArc = arcPath.copy(
-        strokingWithWidth: ringWidth,
-        lineCap: .round,
-        lineJoin: .round,
-        miterLimit: 4.0
-    )
-    ctx.saveGState()
-    ctx.addPath(strokedArc)
-    ctx.clip()
-    let ringGrad = makeGradient([
-        (0.0, srgbColor(52, 211, 153)),
-        (0.55, srgbColor(34, 211, 238)),
-        (1.0, srgbColor(49, 134, 255))
-    ])
-    ctx.drawLinearGradient(
-        ringGrad,
-        start: CGPoint(x: 100, y: 100),
-        end: CGPoint(x: 924, y: 924),
-        options: []
-    )
-    ctx.restoreGState()
-
-    // 5. Antigravity stylized arch (exact geometry from assets/icon.svg)
+    // 3. Clean white Antigravity arch matching MenuBarStatusIcon
+    let unitScale = 824.0 / 14.0
     let archPath = CGMutablePath()
-    archPath.move(to: svgPt(84, 166))
+    archPath.move(to: iconPt(4.5, 11.5))
     archPath.addCurve(
-        to: svgPt(110, 107),
-        control1: svgPt(93, 156),
-        control2: svgPt(101, 135)
+        to: iconPt(8.0, 4.5),
+        control1: iconPt(5.7, 8.8),
+        control2: iconPt(6.8, 4.5)
     )
     archPath.addCurve(
-        to: svgPt(128, 82),
-        control1: svgPt(116, 89),
-        control2: svgPt(122, 82)
-    )
-    archPath.addCurve(
-        to: svgPt(146, 107),
-        control1: svgPt(134, 82),
-        control2: svgPt(140, 89)
-    )
-    archPath.addCurve(
-        to: svgPt(172, 166),
-        control1: svgPt(155, 135),
-        control2: svgPt(163, 156)
+        to: iconPt(11.5, 11.5),
+        control1: iconPt(9.2, 4.5),
+        control2: iconPt(10.3, 8.8)
     )
 
-    let archWidth: CGFloat = 19.0 * svgScale
-    let strokedArch = archPath.copy(
-        strokingWithWidth: archWidth,
-        lineCap: .round,
-        lineJoin: .round,
-        miterLimit: 4.0
-    )
-
-    // Soft glow behind the arch
-    ctx.saveGState()
-    ctx.setShadow(
-        offset: .zero,
-        blur: 16.0 * scale,
-        color: srgbColor(49, 134, 255, 0.35)
-    )
-    ctx.addPath(strokedArch)
-    ctx.setFillColor(srgbColor(49, 134, 255, 0.25))
-    ctx.fillPath()
-    ctx.restoreGState()
-
-    // 4-color Antigravity gradient fill inside the arch stroke
-    ctx.saveGState()
-    ctx.addPath(strokedArch)
-    ctx.clip()
-    let agyGrad = makeGradient([
-        (0.0, srgbColor(49, 134, 255)),
-        (0.35, srgbColor(0, 185, 92)),
-        (0.70, srgbColor(255, 228, 50)),
-        (1.0, srgbColor(252, 65, 61))
-    ])
-    ctx.drawLinearGradient(
-        agyGrad,
-        start: svgPt(84, 172),
-        end: svgPt(172, 82),
-        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-    )
-    ctx.restoreGState()
+    ctx.addPath(archPath)
+    ctx.setLineWidth(1.9 * unitScale)
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
+    ctx.setStrokeColor(srgbColor(240, 240, 240, 0.95))
+    ctx.strokePath()
 
     // End squircle clip
     ctx.restoreGState()
 
-    // 6. Subtle inner border highlight on squircle
+    // 4. Subtle border highlight on squircle
     ctx.saveGState()
     ctx.addPath(squirclePath)
+    ctx.setLineWidth(28.0)
+    ctx.setStrokeColor(srgbColor(255, 255, 255, 0.20))
     ctx.clip()
     ctx.addPath(squirclePath)
-    ctx.setLineWidth(6.0)
-    ctx.setStrokeColor(srgbColor(255, 255, 255, 0.16))
     ctx.strokePath()
+    ctx.restoreGState()
+
+    // 5. Vivid emerald status dot notched at bottom-right (matching MenuBarStatusIcon)
+    let dotCenter = iconPt(12.9, 12.9)
+    let outerR = 2.9 * unitScale
+    let innerR = 2.0 * unitScale
+
+    ctx.saveGState()
+    ctx.setFillColor(srgbColor(24, 27, 36, 1.0))
+    ctx.fillEllipse(in: CGRect(
+        x: dotCenter.x - outerR,
+        y: dotCenter.y - outerR,
+        width: outerR * 2,
+        height: outerR * 2
+    ))
+    ctx.setFillColor(srgbColor(52, 211, 153, 1.0))
+    ctx.fillEllipse(in: CGRect(
+        x: dotCenter.x - innerR,
+        y: dotCenter.y - innerR,
+        width: innerR * 2,
+        height: innerR * 2
+    ))
     ctx.restoreGState()
 
     NSGraphicsContext.restoreGraphicsState()
