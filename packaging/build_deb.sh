@@ -32,6 +32,12 @@ install -m 0644 "${ROOT_DIR}/extension/gnome-45/metadata.json" \
 
 install -m 0644 "${ROOT_DIR}/extension/shared/stylesheet.css" \
     "${STAGE_DIR}/usr/share/${PKG_NAME}/shared/stylesheet.css"
+install -m 0644 "${ROOT_DIR}/extension/shared/panel-icon-ok.svg" \
+    "${STAGE_DIR}/usr/share/${PKG_NAME}/shared/panel-icon-ok.svg"
+install -m 0644 "${ROOT_DIR}/extension/shared/panel-icon-warn.svg" \
+    "${STAGE_DIR}/usr/share/${PKG_NAME}/shared/panel-icon-warn.svg"
+install -m 0644 "${ROOT_DIR}/extension/shared/panel-icon-crit.svg" \
+    "${STAGE_DIR}/usr/share/${PKG_NAME}/shared/panel-icon-crit.svg"
 install -m 0644 "${ROOT_DIR}/assets/icon.svg" \
     "${STAGE_DIR}/usr/share/${PKG_NAME}/shared/icon.svg"
 
@@ -103,6 +109,9 @@ mkdir -p "\${EXT_DIR}"
 install -m 0644 "\${PKG_SHARE}/\${VARIANT}/extension.js" "\${EXT_DIR}/extension.js"
 install -m 0644 "\${PKG_SHARE}/\${VARIANT}/metadata.json" "\${EXT_DIR}/metadata.json"
 install -m 0644 "\${PKG_SHARE}/shared/stylesheet.css" "\${EXT_DIR}/stylesheet.css"
+install -m 0644 "\${PKG_SHARE}/shared/panel-icon-ok.svg" "\${EXT_DIR}/panel-icon-ok.svg"
+install -m 0644 "\${PKG_SHARE}/shared/panel-icon-warn.svg" "\${EXT_DIR}/panel-icon-warn.svg"
+install -m 0644 "\${PKG_SHARE}/shared/panel-icon-crit.svg" "\${EXT_DIR}/panel-icon-crit.svg"
 install -m 0644 "\${PKG_SHARE}/shared/icon.svg" "\${EXT_DIR}/icon.svg"
 
 echo "Antigravity Usage Monitor installed for GNOME Shell \${GNOME_MAJOR} (\${VARIANT})."

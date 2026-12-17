@@ -421,7 +421,12 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this._hoverPollId = 0;
         this._outsideTicks = 0;
 
-        this._appGIcon = this._loadAppIcon();
+        this._appGIcon = this._loadIconFile('icon.svg');
+        this._panelIcons = {
+            ok: this._loadIconFile('panel-icon-ok.svg'),
+            warn: this._loadIconFile('panel-icon-warn.svg'),
+            crit: this._loadIconFile('panel-icon-crit.svg'),
+        };
 
         this._buildPanelButton();
         this._buildPopupCard();
@@ -450,14 +455,14 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         );
     }
 
-    _loadAppIcon() {
+    _loadIconFile(filename) {
         try {
-            const iconPath = GLib.build_filenamev([this._extensionPath, 'icon.svg']);
+            const iconPath = GLib.build_filenamev([this._extensionPath, filename]);
             if (GLib.file_test(iconPath, GLib.FileTest.EXISTS)) {
                 return Gio.icon_new_for_string(iconPath);
             }
         } catch (_e) {
-            // Fallback to status dot only
+            // Fallback gracefully
         }
         return null;
     }
@@ -468,20 +473,31 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
         });
 
-        if (this._appGIcon) {
-            panelBox.add_child(new St.Icon({
-                gicon: this._appGIcon,
+        this._panelIcon = null;
+        this._dotLabel = null;
+
+        if (this._panelIcons.ok) {
+            this._panelIcon = new St.Icon({
+                gicon: this._panelIcons.ok,
                 style_class: 'agy-panel-icon',
                 y_align: Clutter.ActorAlign.CENTER,
-            }));
+            });
+            panelBox.add_child(this._panelIcon);
+        } else {
+            if (this._appGIcon) {
+                panelBox.add_child(new St.Icon({
+                    gicon: this._appGIcon,
+                    style_class: 'agy-panel-icon',
+                    y_align: Clutter.ActorAlign.CENTER,
+                }));
+            }
+            this._dotLabel = new St.Label({
+                text: '●',
+                style_class: 'agy-panel-dot agy-level-ok',
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            panelBox.add_child(this._dotLabel);
         }
-
-        this._dotLabel = new St.Label({
-            text: '●',
-            style_class: 'agy-panel-dot agy-level-ok',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        panelBox.add_child(this._dotLabel);
 
         this._panelLabel = new St.Label({
             text: 'AGY …',
@@ -879,20 +895,28 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this._renderSnapshot(this._snapshot);
     }
 
-    _updatePanelSummary(snapshot) {
-        this._dotLabel.remove_style_class_name('agy-level-ok');
-        this._dotLabel.remove_style_class_name('agy-level-warn');
-        this._dotLabel.remove_style_class_name('agy-level-crit');
+    _setPanelSeverity(level) {
+        if (this._panelIcon && this._panelIcons[level]) {
+            this._panelIcon.gicon = this._panelIcons[level];
+        }
+        if (this._dotLabel) {
+            this._dotLabel.remove_style_class_name('agy-level-ok');
+            this._dotLabel.remove_style_class_name('agy-level-warn');
+            this._dotLabel.remove_style_class_name('agy-level-crit');
+            this._dotLabel.add_style_class_name(`agy-level-${level}`);
+        }
+    }
 
+    _updatePanelSummary(snapshot) {
         if (!snapshot.ok) {
-            this._dotLabel.add_style_class_name('agy-level-warn');
+            this._setPanelSeverity('warn');
             this._panelLabel.text = 'AGY !';
             return;
         }
 
         const primary = filterGroups(snapshot.groups, true)[0] || snapshot.groups[0];
         if (!primary) {
-            this._dotLabel.add_style_class_name(this._isStale ? 'agy-level-warn' : 'agy-level-ok');
+            this._setPanelSeverity(this._isStale ? 'warn' : 'ok');
             this._panelLabel.text = 'AGY';
             return;
         }
@@ -910,7 +934,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         if (this._isStale && worst === 'ok') {
             worst = 'warn';
         }
-        this._dotLabel.add_style_class_name(`agy-level-${worst}`);
+        this._setPanelSeverity(worst);
 
         if (fiveH && weekly) {
             const p5 = Math.round(fiveH.remainingFraction * 100);
