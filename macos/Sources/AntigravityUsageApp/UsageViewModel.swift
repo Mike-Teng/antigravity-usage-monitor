@@ -26,6 +26,14 @@ final class UsageViewModel: ObservableObject {
         }
     }
     @Published var launchAtLogin: Bool = false
+    @Published var showStats: Bool = false
+    @Published var selectedStatsWindow: TranscriptWindow {
+        didSet {
+            UserDefaults.standard.set(selectedStatsWindow.rawValue, forKey: Self.statsWindowKey)
+        }
+    }
+    @Published private(set) var analytics: TranscriptAnalytics? = nil
+    @Published private(set) var isLoadingAnalytics: Bool = false
     @Published private(set) var now: Date = Date()
 
     let isDemo: Bool
@@ -34,6 +42,7 @@ final class UsageViewModel: ObservableObject {
 
     private static let onlyGeminiKey = "only_gemini"
     private static let alertsEnabledKey = "alerts_enabled"
+    private static let statsWindowKey = "stats_window_hours"
     private static let lastUpdateCheckKey = "last_update_check_timestamp"
     private static let updateCheckInterval: TimeInterval = 24 * 60 * 60
 
@@ -66,6 +75,9 @@ final class UsageViewModel: ObservableObject {
         } else {
             self.alertsEnabled = true
         }
+
+        let storedWindowRaw = UserDefaults.standard.integer(forKey: Self.statsWindowKey)
+        self.selectedStatsWindow = TranscriptWindow(rawValue: storedWindowRaw) ?? .fiveHours
 
         if #available(macOS 13.0, *) {
             self.launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -121,6 +133,37 @@ final class UsageViewModel: ObservableObject {
         alertsEnabled.toggle()
     }
 
+    func toggleStats() {
+        showStats.toggle()
+        if showStats {
+            refreshAnalytics()
+        }
+    }
+
+    func selectStatsWindow(_ window: TranscriptWindow) {
+        guard selectedStatsWindow != window else { return }
+        selectedStatsWindow = window
+        refreshAnalytics()
+    }
+
+    func refreshAnalytics() {
+        guard !isLoadingAnalytics else { return }
+        isLoadingAnalytics = true
+        let demo = isDemo
+        let window = selectedStatsWindow
+
+        Task.detached(priority: .utility) {
+            let result = demo
+                ? TranscriptAnalyzer.buildDemoAnalytics(window: window)
+                : TranscriptAnalyzer.analyze(window: window)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.analytics = result
+                self.isLoadingAnalytics = false
+            }
+        }
+    }
+
     func syncLaunchAtLoginStatus() {
         guard isBundledApp, #available(macOS 13.0, *) else {
             launchAtLogin = false
@@ -163,6 +206,9 @@ final class UsageViewModel: ObservableObject {
                 self.now = Date()
                 self.isLoading = false
             }
+        }
+        if showStats {
+            refreshAnalytics()
         }
     }
 

@@ -24,6 +24,13 @@ function loadPureFunctions(filePath) {
             filterGroups,
             isNewerVersion,
             evaluateQuotaAlerts,
+            formatWindowLabel,
+            formatTokenCount,
+            formatBurnRate,
+            extractModelFromUserInput,
+            extractConversationTitle,
+            parseTranscriptLines,
+            aggregateTranscripts,
         };
     `;
     const ctx = vm.createContext({ Date, Math, Number, String, Array, Object, JSON, Boolean, RegExp });
@@ -190,6 +197,122 @@ for (const [label, filePath] of [['gnome-42', ext42Path], ['gnome-45', ext45Path
 
     // Subsequent poll at 1.00 does NOT emit duplicate recovery
     assert.equal(fn.evaluateQuotaAlerts(makeGroups(1.0, 0.80), alertState).length, 0, `${label}: dedup recovery alert`);
+
+    // Local transcript token analytics & burn rate
+    assert.equal(fn.formatWindowLabel(5), '5h');
+    assert.equal(fn.formatWindowLabel(168), '7d');
+    assert.equal(fn.formatTokenCount(0), '0');
+    assert.equal(fn.formatTokenCount(-50), '0');
+    assert.equal(fn.formatTokenCount(999), '999');
+    assert.equal(fn.formatTokenCount(1500), '1.5K');
+    assert.equal(fn.formatTokenCount(2000), '2K');
+    assert.equal(fn.formatTokenCount(2500000), '2.5M');
+    assert.equal(fn.formatBurnRate(500000, 5), '100K/h');
+
+    assert.equal(
+        fn.extractModelFromUserInput('<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from Gemini 3 Flash to Gemini 3.1 Pro (High). No need to comment on this change.\n</USER_SETTINGS_CHANGE>'),
+        'Gemini 3.1 Pro (High)',
+        `${label}: extracts model selection with dots, parens, and trailing sentence`
+    );
+    assert.equal(fn.extractModelFromUserInput('Hello world'), null, `${label}: ignores non-setting message`);
+
+    assert.equal(
+        fn.extractConversationTitle('@[conversation:"Old Thread"]\n/swarm   Fix   burn   rate   calculation\nsecond line', 'abcdef123456'),
+        'Fix burn rate calculation',
+        `${label}: extracts and cleans USER_INPUT title`
+    );
+    assert.equal(
+        fn.extractConversationTitle('<USER_REQUEST>\n@[conversation:"Topic"] Refactor the entire authentication middleware and token cache\n</USER_REQUEST>', 'abcdef123456'),
+        'Refactor the entire authentic…',
+        `${label}: truncates long conversation titles`
+    );
+    assert.equal(fn.extractConversationTitle('', 'abcdef123456'), 'abcdef12', `${label}: falls back to short conversationId`);
+
+    const statsNowMs = Date.parse('2026-12-17T12:00:00Z');
+    const cutoff5hMs = statsNowMs - (5 * 3600 * 1000);
+    const cutoff1hMs = statsNowMs - (1 * 3600 * 1000);
+
+    const conv1Lines = [
+        JSON.stringify({
+            type: 'USER_INPUT',
+            text: '<USER_REQUEST>\nBuild analytics dashboard\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from Default to Gemini 3.1 Pro.\n</USER_SETTINGS_CHANGE>',
+        }),
+        'not-valid-json-line',
+        // Outside 5h window (6h ago) -> excluded from 5h, title still preserved!
+        JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            created_at: '2026-12-17T06:00:00Z',
+            input_tokens: 90000,
+            cache_read_tokens: 0,
+            output_tokens: 10000,
+        }),
+        // Inside 5h window (3h ago), outside 1h window
+        JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            created_at: '2026-12-17T09:00:00Z',
+            input_tokens: 20000,
+            cache_read_tokens: 50000,
+            output_tokens: 5000,
+        }),
+        // Model switched mid-conversation
+        JSON.stringify({
+            type: 'USER_INPUT',
+            text: '<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from Gemini 3.1 Pro to Claude Sonnet 4.5.\n</USER_SETTINGS_CHANGE>',
+        }),
+        // Inside 1h window (30m ago)
+        JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            created_at: '2026-12-17T11:30:00Z',
+            input_tokens: 10000,
+            cache_read_tokens: 10000,
+            output_tokens: 5000,
+        }),
+    ];
+
+    const conv2Lines = [
+        JSON.stringify({
+            type: 'USER_INPUT',
+            content: '<USER_REQUEST>\n/swarm Heavy CI debugging session\n</USER_REQUEST>',
+            model: 'Gemini 3.1 Pro',
+        }),
+        JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            created_at: '2026-12-17T11:45:00Z',
+            input_tokens: 50000,
+            cache_read_tokens: 100000,
+            output_tokens: 25000,
+        }),
+    ];
+
+    const conv1Parsed5h = fn.parseTranscriptLines(conv1Lines, 'conv-11112222', cutoff5hMs, statsNowMs);
+    assert.equal(conv1Parsed5h.title, 'Build analytics dashboard');
+    assert.equal(conv1Parsed5h.turns, 2);
+    assert.equal(conv1Parsed5h.totalTokens, 100000);
+    assert.equal(conv1Parsed5h.primaryModel, 'Gemini 3.1 Pro');
+
+    const conv2Parsed5h = fn.parseTranscriptLines(conv2Lines, 'conv-33334444', cutoff5hMs, statsNowMs);
+    assert.equal(conv2Parsed5h.title, 'Heavy CI debugging session');
+    assert.equal(conv2Parsed5h.totalTokens, 175000);
+
+    const agg5h = fn.aggregateTranscripts([conv1Parsed5h, conv2Parsed5h], 5);
+    assert.equal(agg5h.totalTokens, 275000);
+    assert.equal(agg5h.totalTurns, 3);
+    assert.equal(agg5h.burnRatePerHour, 55000);
+    assert.equal(agg5h.models.length, 2);
+    assert.equal(agg5h.models[0].model, 'Gemini 3.1 Pro');
+    assert.equal(agg5h.models[0].totalTokens, 250000);
+    assert.equal(agg5h.models[0].burnRatePerHour, 50000);
+    assert.equal(agg5h.models[1].model, 'Claude Sonnet 4.5');
+    assert.equal(agg5h.models[1].totalTokens, 25000);
+    assert.equal(agg5h.topConversations.length, 2);
+    assert.equal(agg5h.topConversations[0].conversationId, 'conv-33334444');
+    assert.equal(agg5h.topConversations[0].title, 'Heavy CI debugging session');
+
+    // Verify 1h window excludes the 3h-ago turn
+    const conv1Parsed1h = fn.parseTranscriptLines(conv1Lines, 'conv-11112222', cutoff1hMs, statsNowMs);
+    assert.equal(conv1Parsed1h.turns, 1);
+    assert.equal(conv1Parsed1h.totalTokens, 25000);
+    assert.equal(conv1Parsed1h.primaryModel, 'Claude Sonnet 4.5');
 
     console.log(`PASS: ${label}`);
 }

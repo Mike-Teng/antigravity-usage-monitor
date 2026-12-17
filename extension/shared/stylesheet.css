@@ -229,3 +229,123 @@
     font-size: 10px;
     color: #9aa4b2;
 }
+
+/* Local transcript token analytics */
+.agy-icon-btn-active {
+    background-color: rgba(96, 165, 250, 0.24);
+    border: 1px solid rgba(96, 165, 250, 0.45);
+    color: #93c5fd;
+}
+
+.agy-stats-box {
+    spacing: 8px;
+    padding-top: 2px;
+}
+
+.agy-stats-toolbar {
+    spacing: 4px;
+}
+
+.agy-stats-heading {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #9aa4b2;
+}
+
+.agy-win-pill {
+    padding: 2px 7px;
+    border-radius: 5px;
+    background-color: rgba(255, 255, 255, 0.06);
+    color: #9aa4b2;
+    font-size: 9.5px;
+    font-weight: 700;
+}
+
+.agy-win-pill:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.agy-win-pill-active {
+    background-color: rgba(96, 165, 250, 0.24);
+    border: 1px solid rgba(96, 165, 250, 0.45);
+    color: #93c5fd;
+}
+
+.agy-stats-section {
+    background-color: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 8px;
+    padding: 8px 9px;
+    spacing: 6px;
+}
+
+.agy-stats-subhead {
+    font-size: 10px;
+    font-weight: 700;
+    color: #9aa4b2;
+}
+
+.agy-stats-row {
+    spacing: 2px;
+}
+
+.agy-stats-top {
+    spacing: 6px;
+}
+
+.agy-stats-name {
+    font-size: 11px;
+    font-weight: 700;
+    color: #dbe3ee;
+}
+
+.agy-stats-metric {
+    font-family: monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #f3f6fb;
+}
+
+.agy-stats-rate {
+    font-family: monospace;
+    font-size: 10px;
+    color: #60a5fa;
+}
+
+.agy-stats-meta {
+    font-family: monospace;
+    font-size: 9.5px;
+    color: #8b95a5;
+}
+
+.agy-stats-bar-track {
+    width: 288px;
+    height: 4px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+.agy-stats-bar-fill {
+    height: 4px;
+    border-radius: 999px;
+    background-color: #60a5fa;
+}
+
+.agy-stats-bar-fill-warn {
+    background-color: #fbbf24;
+}
+
+.agy-stats-bar-fill-crit {
+    background-color: #f87171;
+}
+
+.agy-stats-empty {
+    font-size: 10.5px;
+    color: #8b95a5;
+}
+
+.agy-stats-footnote {
+    font-size: 9.5px;
+    color: #6b7688;
+}
