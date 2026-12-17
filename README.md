@@ -1,14 +1,21 @@
-# Antigravity Usage Monitor
+<h1 align="center">
+  <img src="assets/icon.svg" alt="Antigravity Usage Monitor" width="32" align="absmiddle" />
+  &nbsp;Antigravity Usage Monitor
+</h1>
 
-[![Release](https://img.shields.io/github/v/release/Mike-Teng/ubuntu-antigravity-usage?label=release)](https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-![Swift](https://img.shields.io/badge/Swift-5.9+-F05138?logo=swift&logoColor=white)
-![GNOME](https://img.shields.io/badge/GNOME-42--48-4A86CF?logo=gnome&logoColor=white)
-![macOS](https://img.shields.io/badge/macOS%2013%2B-000000?logo=apple&logoColor=white)
-![Ubuntu](https://img.shields.io/badge/Ubuntu%2022.04%20%7C%2024.04-E95420?logo=ubuntu&logoColor=white)
+<p align="center">
+  <a href="https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases"><img src="https://img.shields.io/github/v/release/Mike-Teng/ubuntu-antigravity-usage?label=release" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License: MIT" /></a>
+  <img src="https://img.shields.io/badge/Swift-5.9+-F05138?logo=swift&logoColor=white" alt="Swift" />
+  <img src="https://img.shields.io/badge/GNOME-42--48-4A86CF?logo=gnome&logoColor=white" alt="GNOME" />
+  <img src="https://img.shields.io/badge/macOS%2013%2B-000000?logo=apple&logoColor=white" alt="macOS" />
+  <img src="https://img.shields.io/badge/Ubuntu%2022.04%20%7C%2024.04-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu" />
+</p>
 
-[![macOS CI](https://img.shields.io/github/actions/workflow/status/Mike-Teng/ubuntu-antigravity-usage/macos-ci.yml?logo=github&label=macOS%20CI)](https://github.com/Mike-Teng/ubuntu-antigravity-usage/actions/workflows/macos-ci.yml)
-[![Build & Release](https://img.shields.io/github/actions/workflow/status/Mike-Teng/ubuntu-antigravity-usage/release.yml?logo=github&label=Build%20%26%20Release)](https://github.com/Mike-Teng/ubuntu-antigravity-usage/actions/workflows/release.yml)
+<p align="center">
+  <a href="https://github.com/Mike-Teng/ubuntu-antigravity-usage/actions/workflows/macos-ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Mike-Teng/ubuntu-antigravity-usage/macos-ci.yml?logo=github&label=macOS%20CI" alt="macOS CI" /></a>
+  <a href="https://github.com/Mike-Teng/ubuntu-antigravity-usage/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Mike-Teng/ubuntu-antigravity-usage/release.yml?logo=github&label=Build%20%26%20Release" alt="Build & Release" /></a>
+</p>
 
 A lightweight, native quota monitor for **macOS 13+** (SwiftUI Menu Bar app) and **Ubuntu 22.04 / 24.04** (GNOME Shell extension) that displays your **Google Antigravity** **5-hour (`5h`)** and **Weekly (`7d`)** remaining quotas right in your menu bar / top bar — with a sleek dark usage card, progress bars, and reset countdowns.
 
