@@ -25,16 +25,11 @@ A lightweight, native quota monitor for **macOS 13+** (SwiftUI Menu Bar app) and
 
 ## Features
 
-- **Menu Bar / Top Bar Indicator**: Live `5h% · Weekly%` remaining quotas with a colored status dot in the macOS menu bar or GNOME top bar (Wayland & X11).
-- **Dark Usage Card**: Click (macOS) or hover (Ubuntu) to expand the dark usage card with detailed model quotas without disrupting your workflow.
-- **Gemini / All Toggle**: Defaults to Gemini only, with one-click switching to show Claude & GPT models.
-- **Color-Coded Bars & Countdowns**: Green (`>40%`), yellow (`15–40%`), red (`≤15%`) with live reset timers (`2h18m`, `3d11h`).
-- **Model Group Tooltips**: Hover or toggle info details on each quota group to inspect included models (plus exact reset timestamps on macOS).
-- **Low-Quota Desktop Alerts**: Native macOS and GNOME Shell notifications when remaining quota drops low (`≤20%`) or recovers, with an in-card mute toggle.
-- **Offline Stale-Cache Retention**: Keeps showing your last known quotas with a subtle cached indicator whenever `agy` is offline or temporarily unavailable.
-- **In-Card Update Notifications**: Quietly checks GitHub Releases every 24 hours and displays a clickable update pill in the card header when a newer version is available.
-- **Auto-Refresh & Launch at Login**: Polls `agy usage --json` every 60s, with a native **Launch at Login** toggle built into the macOS popover.
-- **Native Packages**: Pre-built `.dmg` for macOS 13+ and a single `.deb` supporting both Ubuntu 22.04 and 24.04.
+- **Menu Bar / Top Bar Indicator**: Live `5h% · Weekly%` quotas with a color-coded status dot on macOS 13+ and Ubuntu 22.04 / 24.04 (Wayland & X11).
+- **Dark Usage Card**: Click (macOS) or hover (Ubuntu) to view color-coded bars, reset countdowns, model group tooltips, and a `Gemini` / `All` toggle.
+- **Local Token Analytics**: One-click stats view showing per-model burn rates (`In / Out / Cache`) and top token-consuming conversations (`1h / 5h / 24h / 7d`).
+- **Resilient & Proactive**: Offline stale-cache retention, low-quota (`≤20%`) native alerts, and daily in-card GitHub Releases update checks.
+- **Zero-Friction Setup**: Native `.dmg` (with Launch at Login) and `.deb` packages powered by `agy usage --json`.
 
 ## Prerequisites
 
@@ -50,7 +45,7 @@ agy usage --json
 
 ### Option 1: Install `.dmg` (Recommended)
 
-1. Download **`AntigravityUsage_2.1.0_macos.dmg`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page.
+1. Download **`AntigravityUsage_2.2.0_macos.dmg`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page.
 2. Open the `.dmg` and drag **`AntigravityUsage.app`** into **Applications**.
 3. Launch **AntigravityUsage** from **Applications** or Spotlight — it appears in the top-right menu bar with no Dock icon.
 4. Click the menu bar item to view remaining quotas, toggle between **`Gemini`** and **`All`**, or enable **Launch at Login**.
@@ -85,9 +80,9 @@ swift run AntigravityUsageApp --demo
 # Run single-shot CLI diagnostic check
 swift run AntigravityUsageApp --check
 
-# Build AntigravityUsage.app & dist/AntigravityUsage_2.1.0_macos.dmg (from repo root)
+# Build AntigravityUsage.app & dist/AntigravityUsage_2.2.0_macos.dmg (from repo root)
 cd ..
-./macos/packaging/build_dmg.sh 2.1.0
+./macos/packaging/build_dmg.sh 2.2.0
 ```
 
 </details>
@@ -96,10 +91,10 @@ cd ..
 
 ### Option 1: Install `.deb` Package (Recommended)
 
-Download **`ubuntu-antigravity-usage_2.1.0_all.deb`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page, then install:
+Download **`ubuntu-antigravity-usage_2.2.0_all.deb`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page, then install:
 
 ```bash
-sudo apt install ./ubuntu-antigravity-usage_2.1.0_all.deb
+sudo apt install ./ubuntu-antigravity-usage_2.2.0_all.deb
 ```
 
 On **Wayland**, log out and log back in once so GNOME Shell discovers the newly installed extension, then enable it:
@@ -150,8 +145,8 @@ Uninstall source install:
 # Run syntax & parser tests for both GNOME 42-44 and GNOME 45-48
 node tests/test_extension.mjs
 
-# Build dist/ubuntu-antigravity-usage_2.1.0_all.deb
-./packaging/build_deb.sh 2.1.0
+# Build dist/ubuntu-antigravity-usage_2.2.0_all.deb
+./packaging/build_deb.sh 2.2.0
 ```
 
 </details>

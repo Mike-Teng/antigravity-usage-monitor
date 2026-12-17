@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-17
+
 ### Added
+- **Local Transcript Token Analytics**: One-click stats toggle (`1h / 5h / 24h / 7d`) on both macOS and Ubuntu parsing local `~/.gemini/antigravity/brain` transcripts to show per-model burn rates (`In / Out / Cache`) and top token-consuming conversations.
 - **Offline Stale-Cache Retention**: Retain the last valid quota snapshot on both macOS and Ubuntu when `agy usage --json` fails or times out, displaying a subtle stale/cached warning banner instead of replacing the card with an error screen.
 - **Model Group Descriptions & Tooltips**: Surface each quota group's included model descriptions via subtle hover/toggle tooltips on both macOS and Ubuntu (plus exact reset timestamp tooltips on macOS).
 - **In-Card GitHub Releases Update Notification**: Check GitHub Releases at most once every 24 hours and display a compact clickable update pill in the card header on macOS and Ubuntu when a newer release is available.
 - **Low-Quota Native Desktop Alerts**: Trigger native macOS and GNOME Shell notifications once when a quota bucket drops to `≤20%` (with hysteresis re-arming and recovery alerts) alongside an in-card notification toggle.
+
+### Fixed
+- **Swift 5.10 Type-Checker & Unified Icon Polish**: Extracted `modelStatRow` in `MenuBarView.swift` for clean Swift 5.10 compilation and unified the in-card `AntigravityLogoView` with the updated macOS/GNOME status icon.
 
 ## [2.1.0] - 2026-12-16
 
@@ -35,7 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Initial Ubuntu GTK4 Floating Widget**: Standalone GTK4 floating quota monitor with Wayland-safe proportional drag resizing and `--autostart` support.
 - **Packaging & Release Workflow**: Initial `.deb` packaging script and GitHub Release automation.
 
-[Unreleased]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/releases/tag/v1.0.0
