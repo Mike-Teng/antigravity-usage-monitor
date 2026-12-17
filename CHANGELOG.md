@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Initial Ubuntu GTK4 Floating Widget**: Standalone GTK4 floating quota monitor with Wayland-safe proportional drag resizing and `--autostart` support.
 - **Packaging & Release Workflow**: Initial `.deb` packaging script and GitHub Release automation.
 
-[Unreleased]: https://github.com/Mike-Teng/ubuntu-antigravity-usage/compare/v2.1.0...HEAD
-[2.1.0]: https://github.com/Mike-Teng/ubuntu-antigravity-usage/compare/v2.0.0...v2.1.0
-[2.0.0]: https://github.com/Mike-Teng/ubuntu-antigravity-usage/compare/v1.0.0...v2.0.0
-[1.0.0]: https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases/tag/v1.0.0
+[Unreleased]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.0.0...v2.1.0
+[2.0.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v1.0.0...v2.0.0
+[1.0.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/releases/tag/v1.0.0

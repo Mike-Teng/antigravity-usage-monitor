@@ -81,7 +81,7 @@ Priority: optional
 Architecture: all
 Maintainer: Mike-Teng <m88215@gmail.com>
 Depends: gnome-shell (>= 42)
-Homepage: https://github.com/Mike-Teng/ubuntu-antigravity-usage
+Homepage: https://github.com/Mike-Teng/antigravity-usage-monitor
 Description: GNOME top bar usage monitor for Google Antigravity
  A native GNOME Shell extension for Ubuntu 22.04 (GNOME 42-44) and
  Ubuntu 24.04+ (GNOME 45-48) that displays Google Antigravity 5-hour (5h)

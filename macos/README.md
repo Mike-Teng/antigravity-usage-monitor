@@ -13,7 +13,7 @@ Native **SwiftUI** macOS Menu Bar widget (macOS 13+) for monitoring **Google Ant
 
 ## Install Pre-Built `.dmg`
 
-Download **`AntigravityUsage_2.1.0_macos.dmg`** from [GitHub Releases](https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases), drag **`AntigravityUsage.app`** into **Applications**, and launch from Applications or Spotlight.
+Download **`AntigravityUsage_2.1.0_macos.dmg`** from [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases), drag **`AntigravityUsage.app`** into **Applications**, and launch from Applications or Spotlight.
 
 > **Note (Unsigned App / Gatekeeper)**: When opening an unsigned `.app` on macOS, if Gatekeeper warns about an unidentified developer, run:
 > ```bash

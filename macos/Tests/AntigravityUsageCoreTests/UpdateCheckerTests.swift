@@ -41,7 +41,7 @@ final class UpdateCheckerTests: XCTestCase {
         let newerJSON = """
         {
           "tag_name": "v2.2.0",
-          "html_url": "https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases/tag/v2.2.0",
+          "html_url": "https://github.com/Mike-Teng/antigravity-usage-monitor/releases/tag/v2.2.0",
           "draft": false,
           "prerelease": false
         }
@@ -54,7 +54,7 @@ final class UpdateCheckerTests: XCTestCase {
             update,
             ReleaseUpdate(
                 version: "2.2.0",
-                url: URL(string: "https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases/tag/v2.2.0")!
+                url: URL(string: "https://github.com/Mike-Teng/antigravity-usage-monitor/releases/tag/v2.2.0")!
             )
         )
 
@@ -70,7 +70,7 @@ final class UpdateCheckerTests: XCTestCase {
         let prereleaseJSON = """
         {
           "tag_name": "v2.3.0",
-          "html_url": "https://github.com/Mike-Teng/ubuntu-antigravity-usage/releases/tag/v2.3.0",
+          "html_url": "https://github.com/Mike-Teng/antigravity-usage-monitor/releases/tag/v2.3.0",
           "draft": false,
           "prerelease": true
         }

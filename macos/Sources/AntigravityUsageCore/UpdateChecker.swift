@@ -53,7 +53,7 @@ public enum UpdateChecker {
     }
 
     public static func fetchLatestRelease(
-        repo: String = "Mike-Teng/ubuntu-antigravity-usage",
+        repo: String = "Mike-Teng/antigravity-usage-monitor",
         currentVersion: String
     ) async -> ReleaseUpdate? {
         guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else {
