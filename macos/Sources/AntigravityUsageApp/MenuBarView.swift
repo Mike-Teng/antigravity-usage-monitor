@@ -6,6 +6,7 @@ struct MenuBarView: View {
     @ObservedObject var viewModel: UsageViewModel
 
     @State private var isHoveringUpdate = false
+    @State private var isHoveringStats = false
     @State private var isHoveringAlerts = false
     @State private var isHoveringFilter = false
     @State private var isHoveringRefresh = false
@@ -18,6 +19,9 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 10) {
             headerView
             contentView
+            if viewModel.showStats {
+                TranscriptAnalyticsSectionView(viewModel: viewModel)
+            }
             if viewModel.isStale {
                 staleBannerView
             }
@@ -72,6 +76,35 @@ struct MenuBarView: View {
             }
 
             Spacer()
+
+            Button(action: viewModel.toggleStats) {
+                Image(systemName: "chart.bar.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(
+                        viewModel.showStats
+                            ? Color(red: 147 / 255, green: 197 / 255, blue: 253 / 255)
+                            : (isHoveringStats ? .white : Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255))
+                    )
+                    .frame(width: 22, height: 22)
+                    .background(
+                        viewModel.showStats
+                            ? Color(red: 96 / 255, green: 165 / 255, blue: 250 / 255).opacity(0.24)
+                            : Color.white.opacity(isHoveringStats ? 0.16 : 0.06)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(
+                                viewModel.showStats
+                                    ? Color(red: 96 / 255, green: 165 / 255, blue: 250 / 255).opacity(0.45)
+                                    : .clear,
+                                lineWidth: 1
+                            )
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
+            .onHover { isHoveringStats = $0 }
+            .help("Toggle Local Token Analytics (burn rate & top conversations)")
 
             Button(action: viewModel.toggleAlerts) {
                 Image(systemName: viewModel.alertsEnabled ? "bell.fill" : "bell.slash")
@@ -330,6 +363,196 @@ private struct BucketRowView: View {
                 .frame(width: 46, alignment: .trailing)
         }
         .help(bucket.formatTooltip())
+    }
+}
+
+private struct TranscriptAnalyticsSectionView: View {
+    @ObservedObject var viewModel: UsageViewModel
+
+    private let accentBlue = Color(red: 96 / 255, green: 165 / 255, blue: 250 / 255)
+    private let warnAmber = Color(red: 251 / 255, green: 191 / 255, blue: 36 / 255)
+    private let critRed = Color(red: 248 / 255, green: 113 / 255, blue: 113 / 255)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                Text("Local Tokens")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255))
+
+                Spacer()
+
+                ForEach(TranscriptWindow.allCases) { window in
+                    let active = window == viewModel.selectedStatsWindow
+                    Button(action: { viewModel.selectStatsWindow(window) }) {
+                        Text(window.label)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(
+                                active
+                                    ? Color(red: 147 / 255, green: 197 / 255, blue: 253 / 255)
+                                    : Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255)
+                            )
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(active ? accentBlue.opacity(0.24) : Color.white.opacity(0.06))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5)
+                                    .stroke(active ? accentBlue.opacity(0.45) : .clear, lineWidth: 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if let data = viewModel.analytics {
+                if data.totalTurns == 0 {
+                    Text("No local transcripts in the last \(data.window.label)")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Color(red: 139 / 255, green: 149 / 255, blue: 165 / 255))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(9)
+                        .background(Color.white.opacity(0.04))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(Color.white.opacity(0.06), lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                } else {
+                    modelsCard(data)
+                    conversationsCard(data)
+
+                    Text("Parsed from ~/.gemini/antigravity/brain")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(Color(red: 107 / 255, green: 118 / 255, blue: 136 / 255))
+                }
+            } else {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Scanning local transcripts…")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Color(red: 139 / 255, green: 149 / 255, blue: 165 / 255))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(9)
+                .background(Color.white.opacity(0.04))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func modelsCard(_ data: TranscriptAnalytics) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Models (Burn Rate)")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255))
+                Spacer()
+                Text("\(TranscriptAnalyzer.formatTokenCount(Double(data.totalTokens))) · \(TranscriptAnalyzer.formatBurnRate(data.burnRatePerHour))")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(accentBlue)
+            }
+
+            ForEach(Array(data.models.prefix(5))) { stat in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(stat.model)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Color(red: 219 / 255, green: 227 / 255, blue: 238 / 255))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer()
+                        Text(TranscriptAnalyzer.formatTokenCount(Double(stat.totalTokens)))
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(Color(red: 243 / 255, green: 246 / 255, blue: 251 / 255))
+                        Text(TranscriptAnalyzer.formatBurnRate(stat.burnRatePerHour))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(accentBlue)
+                    }
+
+                    shareBar(fraction: stat.share, color: accentBlue)
+
+                    Text(
+                        "In \(TranscriptAnalyzer.formatTokenCount(Double(stat.inputTokens))) · " +
+                        "Out \(TranscriptAnalyzer.formatTokenCount(Double(stat.outputTokens))) · " +
+                        "Cache \(TranscriptAnalyzer.formatTokenCount(Double(stat.cacheReadTokens))) · " +
+                        "\(stat.turns)t"
+                    )
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundColor(Color(red: 139 / 255, green: 149 / 255, blue: 165 / 255))
+                    .lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .background(Color.white.opacity(0.04))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.white.opacity(0.06), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func conversationsCard(_ data: TranscriptAnalytics) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Top Conversations")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255))
+
+            ForEach(data.topConversations) { conv in
+                let pct = Int((conv.share * 100).rounded())
+                let barColor: Color = conv.share >= 0.65 ? critRed : (conv.share >= 0.40 ? warnAmber : accentBlue)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(conv.title)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Color(red: 219 / 255, green: 227 / 255, blue: 238 / 255))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer()
+                        Text("\(TranscriptAnalyzer.formatTokenCount(Double(conv.totalTokens))) (\(pct)%)")
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(Color(red: 243 / 255, green: 246 / 255, blue: 251 / 255))
+                    }
+
+                    shareBar(fraction: conv.share, color: barColor)
+
+                    Text("\(conv.primaryModel) · \(conv.turns) turns")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundColor(Color(red: 139 / 255, green: 149 / 255, blue: 165 / 255))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .background(Color.white.opacity(0.04))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.white.opacity(0.06), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func shareBar(fraction: Double, color: Color) -> some View {
+        let clamped = min(1.0, max(0.0, fraction))
+        return GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.10))
+                Capsule()
+                    .fill(color)
+                    .frame(
+                        width: clamped > 0 ? max(4, geo.size.width * clamped) : 0
+                    )
+            }
+        }
+        .frame(height: 4)
     }
 }
 

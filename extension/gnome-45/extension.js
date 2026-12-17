@@ -18,6 +18,8 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 const REFRESH_INTERVAL_SECONDS = 60;
 const HOVER_POLL_INTERVAL_MS = 150;
 const BAR_TRACK_WIDTH = 130;
+const STATS_WINDOWS_HOURS = [1, 5, 24, 168];
+const STATS_BAR_WIDTH = 288;
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/Mike-Teng/antigravity-usage-monitor/releases/latest';
 const LOW_QUOTA_THRESHOLD = 0.20;
@@ -383,6 +385,330 @@ function isPointInsideActor(px, py, actor, padLeft = 0, padRight = 0, padTop = 0
     );
 }
 
+function formatWindowLabel(windowHours) {
+    if (windowHours === 168) {
+        return '7d';
+    }
+    return `${windowHours}h`;
+}
+
+function formatTokenCount(n) {
+    if (!Number.isFinite(n) || n <= 0) {
+        return '0';
+    }
+    if (n >= 1e9) {
+        return `${(n / 1e9).toFixed(1).replace(/\.0$/, '')}B`;
+    }
+    if (n >= 1e6) {
+        return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+    }
+    if (n >= 1e3) {
+        return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
+    }
+    return `${Math.round(n)}`;
+}
+
+function formatBurnRate(totalTokens, windowHours) {
+    const hours = Number.isFinite(windowHours) && windowHours > 0 ? windowHours : 1;
+    return `${formatTokenCount(totalTokens / hours)}/h`;
+}
+
+function extractModelFromUserInput(text) {
+    if (typeof text !== 'string' || !text) {
+        return null;
+    }
+    const m = text.match(/The user changed setting [`'"]?Model Selection[`'"]? from .+? to (.+?)(?:\.(?=\s|<|$)|(?=\n|$))/);
+    if (!m || !m[1]) {
+        return null;
+    }
+    const model = m[1].trim();
+    return model.length > 0 ? model : null;
+}
+
+function extractConversationTitle(text, fallbackId) {
+    const fallback = String(fallbackId || '').slice(0, 8) || 'unknown';
+    if (typeof text !== 'string' || !text) {
+        return fallback;
+    }
+    const reqMatch = text.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/);
+    let body = reqMatch ? reqMatch[1] : text;
+    body = body.replace(/^\s*(?:@\[conversation:"[^"]*"\]\s*)+/i, '');
+    body = body.replace(/^\s*\/swarm\b\s*/i, '');
+    const lines = body.split(/\r?\n/);
+    for (const rawLine of lines) {
+        const cleaned = rawLine.replace(/\s+/g, ' ').trim();
+        if (cleaned) {
+            return cleaned.length > 30 ? `${cleaned.slice(0, 29)}…` : cleaned;
+        }
+    }
+    return fallback;
+}
+
+function safeTokenInt(val) {
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+function parseTranscriptLines(lines, conversationId, cutoffMs, nowMs) {
+    let currentModel = 'Default';
+    let title = null;
+    const byModel = {};
+    let totalTokens = 0;
+    let inputTokens = 0;
+    let cacheReadTokens = 0;
+    let outputTokens = 0;
+    let turns = 0;
+    let lastActivityMs = 0;
+    const maxTs = (Number.isFinite(nowMs) ? nowMs : Date.now()) + 60000;
+
+    if (Array.isArray(lines)) {
+        for (const rawLine of lines) {
+            if (typeof rawLine !== 'string') {
+                continue;
+            }
+            const trimmed = rawLine.trim();
+            if (!trimmed) {
+                continue;
+            }
+            let entry;
+            try {
+                entry = JSON.parse(trimmed);
+            } catch (_e) {
+                continue;
+            }
+            if (!entry || typeof entry !== 'object') {
+                continue;
+            }
+
+            if (entry.type === 'USER_INPUT') {
+                const text = typeof entry.content === 'string'
+                    ? entry.content
+                    : (typeof entry.text === 'string' ? entry.text : '');
+                if (!title && text) {
+                    const candidate = extractConversationTitle(text, conversationId);
+                    if (candidate && candidate !== String(conversationId || '').slice(0, 8)) {
+                        title = candidate;
+                    }
+                }
+                const switched = extractModelFromUserInput(text);
+                if (switched) {
+                    currentModel = switched;
+                } else if (typeof entry.model === 'string' && entry.model.trim()) {
+                    currentModel = entry.model.trim();
+                }
+                continue;
+            }
+
+            if (entry.type === 'PLANNER_RESPONSE') {
+                const ts = typeof entry.created_at === 'string' ? Date.parse(entry.created_at) : NaN;
+                if (!Number.isFinite(ts) || ts < cutoffMs || ts > maxTs) {
+                    continue;
+                }
+                const modelName = (typeof entry.model === 'string' && entry.model.trim())
+                    ? entry.model.trim()
+                    : currentModel;
+                const inp = safeTokenInt(entry.input_tokens);
+                const cache = safeTokenInt(entry.cache_read_tokens);
+                const out = safeTokenInt(entry.output_tokens);
+                const total = inp + cache + out;
+
+                if (!byModel[modelName]) {
+                    byModel[modelName] = {
+                        model: modelName,
+                        inputTokens: 0,
+                        cacheReadTokens: 0,
+                        outputTokens: 0,
+                        totalTokens: 0,
+                        turns: 0,
+                    };
+                }
+                byModel[modelName].inputTokens += inp;
+                byModel[modelName].cacheReadTokens += cache;
+                byModel[modelName].outputTokens += out;
+                byModel[modelName].totalTokens += total;
+                byModel[modelName].turns += 1;
+
+                inputTokens += inp;
+                cacheReadTokens += cache;
+                outputTokens += out;
+                totalTokens += total;
+                turns += 1;
+                if (ts > lastActivityMs) {
+                    lastActivityMs = ts;
+                }
+            }
+        }
+    }
+
+    let primaryModel = currentModel;
+    let bestModelTokens = -1;
+    for (const modelKey of Object.keys(byModel)) {
+        const m = byModel[modelKey];
+        if (m.totalTokens > bestModelTokens) {
+            bestModelTokens = m.totalTokens;
+            primaryModel = m.model;
+        }
+    }
+
+    return {
+        conversationId: String(conversationId || ''),
+        title: title || String(conversationId || '').slice(0, 8) || 'unknown',
+        totalTokens,
+        inputTokens,
+        cacheReadTokens,
+        outputTokens,
+        turns,
+        primaryModel,
+        lastActivityMs,
+        byModel,
+    };
+}
+
+function aggregateTranscripts(parsedConversations, windowHours) {
+    const safeHours = Number.isFinite(windowHours) && windowHours > 0 ? windowHours : 5;
+    let grandTotal = 0;
+    let totalTurns = 0;
+    const modelMap = {};
+    const activeConvs = [];
+
+    if (Array.isArray(parsedConversations)) {
+        for (const conv of parsedConversations) {
+            if (!conv || !conv.turns || conv.turns <= 0) {
+                continue;
+            }
+            grandTotal += conv.totalTokens;
+            totalTurns += conv.turns;
+            activeConvs.push(conv);
+
+            if (conv.byModel && typeof conv.byModel === 'object') {
+                for (const modelKey of Object.keys(conv.byModel)) {
+                    const src = conv.byModel[modelKey];
+                    if (!modelMap[modelKey]) {
+                        modelMap[modelKey] = {
+                            model: src.model,
+                            inputTokens: 0,
+                            cacheReadTokens: 0,
+                            outputTokens: 0,
+                            totalTokens: 0,
+                            turns: 0,
+                        };
+                    }
+                    modelMap[modelKey].inputTokens += src.inputTokens;
+                    modelMap[modelKey].cacheReadTokens += src.cacheReadTokens;
+                    modelMap[modelKey].outputTokens += src.outputTokens;
+                    modelMap[modelKey].totalTokens += src.totalTokens;
+                    modelMap[modelKey].turns += src.turns;
+                }
+            }
+        }
+    }
+
+    const denom = grandTotal > 0 ? grandTotal : 1;
+    const models = Object.keys(modelMap)
+        .map(k => {
+            const m = modelMap[k];
+            return {
+                model: m.model,
+                inputTokens: m.inputTokens,
+                cacheReadTokens: m.cacheReadTokens,
+                outputTokens: m.outputTokens,
+                totalTokens: m.totalTokens,
+                turns: m.turns,
+                burnRatePerHour: m.totalTokens / safeHours,
+                share: grandTotal > 0 ? m.totalTokens / denom : 0,
+            };
+        })
+        .sort((a, b) => (b.totalTokens - a.totalTokens) || a.model.localeCompare(b.model));
+
+    const topConversations = activeConvs
+        .slice()
+        .sort((a, b) => (b.totalTokens - a.totalTokens) || (b.lastActivityMs - a.lastActivityMs))
+        .slice(0, 4)
+        .map(c => ({
+            conversationId: c.conversationId,
+            title: c.title,
+            primaryModel: c.primaryModel,
+            totalTokens: c.totalTokens,
+            turns: c.turns,
+            share: grandTotal > 0 ? c.totalTokens / denom : 0,
+        }));
+
+    return {
+        windowHours: safeHours,
+        totalTokens: grandTotal,
+        totalTurns,
+        burnRatePerHour: grandTotal / safeHours,
+        models,
+        topConversations,
+    };
+}
+
+function analyzeLocalTranscripts(windowHours, nowMs = Date.now(), brainDir = null) {
+    const safeHours = STATS_WINDOWS_HOURS.includes(windowHours) ? windowHours : 5;
+    const cutoffMs = nowMs - (safeHours * 3600 * 1000);
+    const rootPath = brainDir || GLib.build_filenamev([
+        GLib.get_home_dir(),
+        '.gemini',
+        'antigravity',
+        'brain',
+    ]);
+
+    const parsed = [];
+    try {
+        const rootFile = Gio.File.new_for_path(rootPath);
+        if (!rootFile.query_exists(null)) {
+            return aggregateTranscripts([], safeHours);
+        }
+        const enumerator = rootFile.enumerate_children(
+            'standard::name,standard::type',
+            Gio.FileQueryInfoFlags.NONE,
+            null
+        );
+        let info;
+        while ((info = enumerator.next_file(null)) !== null) {
+            if (info.get_file_type() !== Gio.FileType.DIRECTORY) {
+                continue;
+            }
+            const convId = info.get_name();
+            const transcriptPath = GLib.build_filenamev([
+                rootPath,
+                convId,
+                '.system_generated',
+                'logs',
+                'transcript.jsonl',
+            ]);
+            try {
+                const file = Gio.File.new_for_path(transcriptPath);
+                if (!file.query_exists(null)) {
+                    continue;
+                }
+                const stat = file.query_info('time::modified', Gio.FileQueryInfoFlags.NONE, null);
+                const mtimeSec = stat.get_attribute_uint64('time::modified');
+                if (mtimeSec > 0 && (mtimeSec * 1000) < cutoffMs) {
+                    continue;
+                }
+                const [ok, bytes] = file.load_contents(null);
+                if (!ok) {
+                    continue;
+                }
+                const text = new TextDecoder('utf-8').decode(bytes);
+                const lines = text.split('\n');
+                const conv = parseTranscriptLines(lines, convId, cutoffMs, nowMs);
+                if (conv.turns > 0) {
+                    parsed.push(conv);
+                }
+            } catch (_e) {
+                // Skip unreadable conversation transcript
+            }
+        }
+        enumerator.close(null);
+    } catch (_e) {
+        return aggregateTranscripts([], safeHours);
+    }
+
+    return aggregateTranscripts(parsed, safeHours);
+}
+
 const AntigravityUsageIndicator = GObject.registerClass(
 class AntigravityUsageIndicator extends PanelMenu.Button {
     _init(extensionPath, extensionVersion = '2.1.0') {
@@ -413,6 +739,11 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this._lastErrorHint = null;
         this._alertState = {lowNotified: {}};
         this._expandedDescriptions = new Set();
+        this._showStats = false;
+        this._statsWindowHours = STATS_WINDOWS_HOURS.includes(config.stats_window_hours)
+            ? config.stats_window_hours
+            : 5;
+        this._statsData = null;
         this._loading = false;
         this._checkingUpdate = false;
         this._destroyed = false;
@@ -566,6 +897,26 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         header.add_child(this._updateBtn);
         this._updateHeaderUpdateButton();
 
+        this._statsBtn = new St.Button({
+            label: '📊',
+            style_class: 'agy-icon-btn',
+            reactive: true,
+            can_focus: true,
+        });
+        this._statsBtn.connect('clicked', () => {
+            this._showStats = !this._showStats;
+            if (this._showStats) {
+                this._statsBtn.add_style_class_name('agy-icon-btn-active');
+                this._refreshStats();
+            } else {
+                this._statsBtn.remove_style_class_name('agy-icon-btn-active');
+                if (this._statsBox) {
+                    this._statsBox.visible = false;
+                }
+            }
+        });
+        header.add_child(this._statsBtn);
+
         this._filterBtn = new St.Button({
             label: this._onlyGemini ? 'Gemini' : 'All',
             style_class: 'agy-pill-btn',
@@ -608,6 +959,9 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         });
         this._refreshBtn.connect('clicked', () => {
             this._triggerRefresh();
+            if (this._showStats) {
+                this._refreshStats();
+            }
         });
         header.add_child(this._refreshBtn);
 
@@ -619,6 +973,14 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             x_expand: true,
         });
         card.add_child(this._groupsBox);
+
+        this._statsBox = new St.BoxLayout({
+            vertical: true,
+            style_class: 'agy-stats-box',
+            x_expand: true,
+            visible: false,
+        });
+        card.add_child(this._statsBox);
 
         this._boxPointer.bin.set_child(card);
 
@@ -643,6 +1005,9 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this.add_style_pseudo_class('active');
         this._outsideTicks = 0;
         this._ensureHoverWatcher();
+        if (this._showStats) {
+            this._refreshStats();
+        }
     }
 
     _closePopup() {
@@ -1086,6 +1451,207 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         }
 
         return box;
+    }
+
+    _refreshStats() {
+        if (this._destroyed) {
+            return;
+        }
+        this._statsData = analyzeLocalTranscripts(this._statsWindowHours, Date.now());
+        this._renderStats();
+    }
+
+    _buildStatsShareBar(share, barClass = 'agy-stats-bar-fill') {
+        const clamped = clamp01(share);
+        const fillWidth = Math.max(4, Math.round(STATS_BAR_WIDTH * clamped));
+        const track = new St.BoxLayout({
+            style_class: 'agy-stats-bar-track',
+        });
+        const fill = new St.Widget({
+            style_class: barClass,
+            width: fillWidth,
+            x_expand: false,
+        });
+        track.add_child(fill);
+        return track;
+    }
+
+    _renderStats() {
+        if (!this._statsBox) {
+            return;
+        }
+        this._statsBox.destroy_all_children();
+        if (!this._showStats) {
+            this._statsBox.visible = false;
+            return;
+        }
+        this._statsBox.visible = true;
+
+        const data = this._statsData || analyzeLocalTranscripts(this._statsWindowHours, Date.now());
+
+        const toolbar = new St.BoxLayout({
+            style_class: 'agy-stats-toolbar',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        toolbar.add_child(new St.Label({
+            text: 'Local Tokens',
+            style_class: 'agy-stats-heading',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+
+        for (const winHours of STATS_WINDOWS_HOURS) {
+            const active = winHours === this._statsWindowHours;
+            const pill = new St.Button({
+                label: formatWindowLabel(winHours),
+                style_class: active ? 'agy-win-pill agy-win-pill-active' : 'agy-win-pill',
+                reactive: true,
+                can_focus: true,
+            });
+            pill.connect('clicked', () => {
+                if (this._statsWindowHours !== winHours) {
+                    this._statsWindowHours = winHours;
+                    saveConfigPatch({stats_window_hours: winHours});
+                    this._refreshStats();
+                }
+            });
+            toolbar.add_child(pill);
+        }
+        this._statsBox.add_child(toolbar);
+
+        if (!data || data.totalTurns === 0) {
+            const emptyBox = new St.BoxLayout({
+                vertical: true,
+                style_class: 'agy-stats-section',
+                x_expand: true,
+            });
+            emptyBox.add_child(new St.Label({
+                text: `No local transcripts in the last ${formatWindowLabel(this._statsWindowHours)}`,
+                style_class: 'agy-stats-empty',
+            }));
+            this._statsBox.add_child(emptyBox);
+            return;
+        }
+
+        // 1. Per-Model Burn Rate section
+        const modelSection = new St.BoxLayout({
+            vertical: true,
+            style_class: 'agy-stats-section',
+            x_expand: true,
+        });
+        const modelHeadRow = new St.BoxLayout({
+            style_class: 'agy-stats-top',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        modelHeadRow.add_child(new St.Label({
+            text: 'Models (Burn Rate)',
+            style_class: 'agy-stats-subhead',
+            x_expand: true,
+        }));
+        modelHeadRow.add_child(new St.Label({
+            text: `${formatTokenCount(data.totalTokens)} · ${formatBurnRate(data.totalTokens, data.windowHours)}`,
+            style_class: 'agy-stats-rate',
+        }));
+        modelSection.add_child(modelHeadRow);
+
+        for (const m of data.models.slice(0, 5)) {
+            const row = new St.BoxLayout({
+                vertical: true,
+                style_class: 'agy-stats-row',
+                x_expand: true,
+            });
+            const top = new St.BoxLayout({
+                style_class: 'agy-stats-top',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            const nameLabel = new St.Label({
+                text: m.model,
+                style_class: 'agy-stats-name',
+                x_expand: true,
+            });
+            nameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            top.add_child(nameLabel);
+
+            top.add_child(new St.Label({
+                text: formatTokenCount(m.totalTokens),
+                style_class: 'agy-stats-metric',
+            }));
+            top.add_child(new St.Label({
+                text: formatBurnRate(m.totalTokens, data.windowHours),
+                style_class: 'agy-stats-rate',
+            }));
+            row.add_child(top);
+            row.add_child(this._buildStatsShareBar(m.share));
+            row.add_child(new St.Label({
+                text: `In ${formatTokenCount(m.inputTokens)} · Out ${formatTokenCount(m.outputTokens)} · Cache ${formatTokenCount(m.cacheReadTokens)} · ${m.turns}t`,
+                style_class: 'agy-stats-meta',
+            }));
+            modelSection.add_child(row);
+        }
+        this._statsBox.add_child(modelSection);
+
+        // 2. Top Token-Consuming Conversations section
+        const convSection = new St.BoxLayout({
+            vertical: true,
+            style_class: 'agy-stats-section',
+            x_expand: true,
+        });
+        convSection.add_child(new St.Label({
+            text: 'Top Conversations',
+            style_class: 'agy-stats-subhead',
+        }));
+
+        for (const conv of data.topConversations) {
+            const row = new St.BoxLayout({
+                vertical: true,
+                style_class: 'agy-stats-row',
+                x_expand: true,
+            });
+            const top = new St.BoxLayout({
+                style_class: 'agy-stats-top',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            const titleLabel = new St.Label({
+                text: conv.title,
+                style_class: 'agy-stats-name',
+                x_expand: true,
+            });
+            titleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            top.add_child(titleLabel);
+
+            const pct = Math.round(conv.share * 100);
+            top.add_child(new St.Label({
+                text: `${formatTokenCount(conv.totalTokens)} (${pct}%)`,
+                style_class: 'agy-stats-metric',
+            }));
+            row.add_child(top);
+
+            let barClass = 'agy-stats-bar-fill';
+            if (conv.share >= 0.65) {
+                barClass = 'agy-stats-bar-fill agy-stats-bar-fill-crit';
+            } else if (conv.share >= 0.40) {
+                barClass = 'agy-stats-bar-fill agy-stats-bar-fill-warn';
+            }
+            row.add_child(this._buildStatsShareBar(conv.share, barClass));
+
+            const metaLabel = new St.Label({
+                text: `${conv.primaryModel} · ${conv.turns} turns`,
+                style_class: 'agy-stats-meta',
+            });
+            metaLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            row.add_child(metaLabel);
+            convSection.add_child(row);
+        }
+        this._statsBox.add_child(convSection);
+
+        this._statsBox.add_child(new St.Label({
+            text: 'Parsed from ~/.gemini/antigravity/brain',
+            style_class: 'agy-stats-footnote',
+        }));
     }
 
     _buildBucketRow(bucket) {
