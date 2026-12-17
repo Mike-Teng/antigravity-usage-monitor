@@ -444,46 +444,20 @@ private struct TranscriptAnalyticsSectionView: View {
     }
 
     private func modelsCard(_ data: TranscriptAnalytics) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let headerSummary = "\(TranscriptAnalyzer.formatTokenCount(Double(data.totalTokens))) · \(TranscriptAnalyzer.formatBurnRate(data.burnRatePerHour))"
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Models (Burn Rate)")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundColor(Color(red: 154 / 255, green: 164 / 255, blue: 178 / 255))
                 Spacer()
-                Text("\(TranscriptAnalyzer.formatTokenCount(Double(data.totalTokens))) · \(TranscriptAnalyzer.formatBurnRate(data.burnRatePerHour))")
+                Text(headerSummary)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(accentBlue)
             }
 
             ForEach(Array(data.models.prefix(5))) { stat in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(stat.model)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(Color(red: 219 / 255, green: 227 / 255, blue: 238 / 255))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer()
-                        Text(TranscriptAnalyzer.formatTokenCount(Double(stat.totalTokens)))
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .foregroundColor(Color(red: 243 / 255, green: 246 / 255, blue: 251 / 255))
-                        Text(TranscriptAnalyzer.formatBurnRate(stat.burnRatePerHour))
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(accentBlue)
-                    }
-
-                    shareBar(fraction: stat.share, color: accentBlue)
-
-                    Text(
-                        "In \(TranscriptAnalyzer.formatTokenCount(Double(stat.inputTokens))) · " +
-                        "Out \(TranscriptAnalyzer.formatTokenCount(Double(stat.outputTokens))) · " +
-                        "Cache \(TranscriptAnalyzer.formatTokenCount(Double(stat.cacheReadTokens))) · " +
-                        "\(stat.turns)t"
-                    )
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(Color(red: 139 / 255, green: 149 / 255, blue: 165 / 255))
-                    .lineLimit(1)
-                }
+                modelStatRow(stat)
             }
         }
         .padding(.horizontal, 9)
@@ -494,6 +468,39 @@ private struct TranscriptAnalyticsSectionView: View {
                 .stroke(Color.white.opacity(0.06), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func modelStatRow(_ stat: ModelTokenStat) -> some View {
+        let totalText = TranscriptAnalyzer.formatTokenCount(Double(stat.totalTokens))
+        let rateText = TranscriptAnalyzer.formatBurnRate(stat.burnRatePerHour)
+        let inText = TranscriptAnalyzer.formatTokenCount(Double(stat.inputTokens))
+        let outText = TranscriptAnalyzer.formatTokenCount(Double(stat.outputTokens))
+        let cacheText = TranscriptAnalyzer.formatTokenCount(Double(stat.cacheReadTokens))
+        let detailText = "In \(inText) · Out \(outText) · Cache \(cacheText) · \(stat.turns)t"
+
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(stat.model)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(Color(red: 219 / 255, green: 227 / 255, blue: 238 / 255))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer()
+                Text(totalText)
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(Color(red: 243 / 255, green: 246 / 255, blue: 251 / 255))
+                Text(rateText)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(accentBlue)
+            }
+
+            shareBar(fraction: stat.share, color: accentBlue)
+
+            Text(detailText)
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundColor(Color(red: 139 / 255, green: 149 / 255, blue: 165 / 255))
+                .lineLimit(1)
+        }
     }
 
     private func conversationsCard(_ data: TranscriptAnalytics) -> some View {
@@ -564,6 +571,7 @@ private struct AntigravityLogoView: View {
                     LinearGradient(
                         colors: [
                             Color(red: 34 / 255, green: 39 / 255, blue: 51 / 255),
+                            Color(red: 24 / 255, green: 27 / 255, blue: 36 / 255),
                             Color(red: 17 / 255, green: 20 / 255, blue: 27 / 255)
                         ],
                         startPoint: .topLeading,
@@ -572,52 +580,36 @@ private struct AntigravityLogoView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .stroke(Color.white.opacity(0.18), lineWidth: 0.75)
+                        .stroke(Color.white.opacity(0.22), lineWidth: 0.8)
                 )
-
-            Circle()
-                .trim(from: 0, to: 0.76)
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 52 / 255, green: 211 / 255, blue: 153 / 255),
-                            Color(red: 34 / 255, green: 211 / 255, blue: 238 / 255),
-                            Color(red: 49 / 255, green: 134 / 255, blue: 255 / 255)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-                .padding(2.5)
 
             Path { path in
-                path.move(to: CGPoint(x: 5.0, y: 11.2))
+                path.move(to: CGPoint(x: 4.5, y: 11.5))
                 path.addCurve(
-                    to: CGPoint(x: 8.0, y: 4.8),
-                    control1: CGPoint(x: 6.0, y: 8.8),
-                    control2: CGPoint(x: 7.0, y: 4.8)
+                    to: CGPoint(x: 8.0, y: 4.5),
+                    control1: CGPoint(x: 5.7, y: 8.8),
+                    control2: CGPoint(x: 6.8, y: 4.5)
                 )
                 path.addCurve(
-                    to: CGPoint(x: 11.0, y: 11.2),
-                    control1: CGPoint(x: 9.0, y: 4.8),
-                    control2: CGPoint(x: 10.0, y: 8.8)
+                    to: CGPoint(x: 11.5, y: 11.5),
+                    control1: CGPoint(x: 9.2, y: 4.5),
+                    control2: CGPoint(x: 10.3, y: 8.8)
                 )
             }
             .stroke(
-                LinearGradient(
-                    colors: [
-                        Color(red: 49 / 255, green: 134 / 255, blue: 255 / 255),
-                        Color(red: 0 / 255, green: 185 / 255, blue: 92 / 255),
-                        Color(red: 255 / 255, green: 228 / 255, blue: 50 / 255),
-                        Color(red: 252 / 255, green: 65 / 255, blue: 61 / 255)
-                    ],
-                    startPoint: .bottomLeading,
-                    endPoint: .topTrailing
-                ),
-                style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+                Color(white: 0.94).opacity(0.95),
+                style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round)
             )
+
+            Circle()
+                .fill(Color(red: 24 / 255, green: 27 / 255, blue: 36 / 255))
+                .frame(width: 5.8, height: 5.8)
+                .offset(x: 4.9, y: 4.9)
+
+            Circle()
+                .fill(Color(red: 52 / 255, green: 211 / 255, blue: 153 / 255))
+                .frame(width: 4.0, height: 4.0)
+                .offset(x: 4.9, y: 4.9)
         }
     }
 }
