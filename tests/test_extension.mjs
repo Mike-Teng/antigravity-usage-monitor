@@ -57,6 +57,8 @@ execFileSync(process.execPath, ['--check', ext42Path]);
 const ext45Src = fs.readFileSync(ext45Path, 'utf8');
 assert.ok(!ext45Src.includes('imports.gi'), 'gnome-45 extension must not use legacy imports.gi');
 assert.ok(!ext45Src.includes('affectsInputRegion'), 'gnome-45 extension must not pass removed affectsInputRegion option');
+assert.ok(!ext45Src.includes('trackFullscreen'), 'gnome-45 extension must not pass trackFullscreen to addChrome (forces popup visible on login/overview)');
+assert.ok(!fs.readFileSync(ext42Path, 'utf8').includes('trackFullscreen'), 'gnome-42 extension must not pass trackFullscreen to addChrome');
 assert.ok(!ext45Src.includes('vertical: true,\n            style_class'), 'gnome-45 extension must use createVerticalBoxLayout helper for vertical St.BoxLayout');
 assert.ok(ext45Src.includes('export default class AntigravityUsageExtension extends Extension'));
 // Verify ESM parses cleanly using Node's --input-type=module --check

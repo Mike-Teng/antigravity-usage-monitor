@@ -980,10 +980,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
 
         this._boxPointer.bin.set_child(card);
 
-        Main.layoutManager.addChrome(this._boxPointer, {
-            affectsInputRegion: true,
-            trackFullscreen: true,
-        });
+        Main.layoutManager.addChrome(this._boxPointer);
         this._boxPointer.hide();
     }
 
