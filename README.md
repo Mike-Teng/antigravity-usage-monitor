@@ -45,7 +45,7 @@ agy usage --json
 
 ### Option 1: Install `.dmg` (Recommended)
 
-1. Download **`AntigravityUsage_2.2.0_macos.dmg`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page.
+1. Download **`AntigravityUsage_2.2.1_macos.dmg`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page.
 2. Open the `.dmg` and drag **`AntigravityUsage.app`** into **Applications**.
 3. Launch **AntigravityUsage** from **Applications** or Spotlight — it appears in the top-right menu bar with no Dock icon.
 4. Click the menu bar item to view remaining quotas, toggle between **`Gemini`** and **`All`**, or enable **Launch at Login**.
@@ -80,9 +80,9 @@ swift run AntigravityUsageApp --demo
 # Run single-shot CLI diagnostic check
 swift run AntigravityUsageApp --check
 
-# Build AntigravityUsage.app & dist/AntigravityUsage_2.2.0_macos.dmg (from repo root)
+# Build AntigravityUsage.app & dist/AntigravityUsage_2.2.1_macos.dmg (from repo root)
 cd ..
-./macos/packaging/build_dmg.sh 2.2.0
+./macos/packaging/build_dmg.sh 2.2.1
 ```
 
 </details>
@@ -91,10 +91,10 @@ cd ..
 
 ### Option 1: Install `.deb` Package (Recommended)
 
-Download **`ubuntu-antigravity-usage_2.2.0_all.deb`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page, then install:
+Download **`ubuntu-antigravity-usage_2.2.1_all.deb`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page, then install:
 
 ```bash
-sudo apt install ./ubuntu-antigravity-usage_2.2.0_all.deb
+sudo apt install ./ubuntu-antigravity-usage_2.2.1_all.deb
 ```
 
 On **Wayland**, log out and log back in once so GNOME Shell discovers the newly installed extension, then enable it:
@@ -145,8 +145,8 @@ Uninstall source install:
 # Run syntax & parser tests for both GNOME 42-44 and GNOME 45-50
 node tests/test_extension.mjs
 
-# Build dist/ubuntu-antigravity-usage_2.2.0_all.deb
-./packaging/build_deb.sh 2.2.0
+# Build dist/ubuntu-antigravity-usage_2.2.1_all.deb
+./packaging/build_deb.sh 2.2.1
 ```
 
 </details>

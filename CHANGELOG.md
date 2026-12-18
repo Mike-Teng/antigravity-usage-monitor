@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-18
+
+### Added
+- **GNOME Shell 49 / 50 (Ubuntu 26.04) Compatibility**: Added `"49"` and `"50"` to `shell-version` in `extension/gnome-45/metadata.json` and added a version-aware `St.BoxLayout` helper that uses `orientation: Clutter.Orientation.VERTICAL` on GNOME 48+ while keeping `vertical: true` on GNOME 45–47 (#1).
+
+### Fixed
+- **GNOME 50 Startup Error (`affectsInputRegion`)**: Removed the deprecated/removed `affectsInputRegion` option from `Main.layoutManager.addChrome()` in the GNOME 45+ extension (#1).
+- **Popup Visibility on Login / Overview / Fullscreen**: Removed `trackFullscreen: true` from `Main.layoutManager.addChrome()` in both GNOME 42–44 and GNOME 45–50 variants so the popup card stays hidden until hovered or clicked (#1).
+
 ## [2.2.0] - 2026-12-17
 
 ### Added
@@ -41,7 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Initial Ubuntu GTK4 Floating Widget**: Standalone GTK4 floating quota monitor with Wayland-safe proportional drag resizing and `--autostart` support.
 - **Packaging & Release Workflow**: Initial `.deb` packaging script and GitHub Release automation.
 
-[Unreleased]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.2.1...HEAD
+[2.2.1]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v1.0.0...v2.0.0
