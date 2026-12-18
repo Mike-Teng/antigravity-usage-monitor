@@ -31,6 +31,8 @@ function loadPureFunctions(filePath) {
             extractConversationTitle,
             parseTranscriptLines,
             aggregateTranscripts,
+            parseShellMajorVersion: typeof parseShellMajorVersion === 'function' ? parseShellMajorVersion : undefined,
+            buildVerticalBoxProps: typeof buildVerticalBoxProps === 'function' ? buildVerticalBoxProps : undefined,
         };
     `;
     const ctx = vm.createContext({ Date, Math, Number, String, Array, Object, JSON, Boolean, RegExp });
@@ -38,14 +40,14 @@ function loadPureFunctions(filePath) {
     return ctx.__exports;
 }
 
-// 1. Validate metadata.json for both GNOME 42-44 and GNOME 45-48
+// 1. Validate metadata.json for both GNOME 42-44 and GNOME 45-50
 const meta42 = JSON.parse(fs.readFileSync(path.join(rootDir, 'extension/gnome-42/metadata.json'), 'utf8'));
 const meta45 = JSON.parse(fs.readFileSync(path.join(rootDir, 'extension/gnome-45/metadata.json'), 'utf8'));
 
 assert.equal(meta42.uuid, 'antigravity-usage@mike.dev');
 assert.equal(meta45.uuid, 'antigravity-usage@mike.dev');
 assert.deepEqual(meta42['shell-version'], ['42', '43', '44']);
-assert.deepEqual(meta45['shell-version'], ['45', '46', '47', '48']);
+assert.deepEqual(meta45['shell-version'], ['45', '46', '47', '48', '49', '50']);
 
 // 2. Syntax check gnome-42 (legacy script) and gnome-45 (ESM module)
 const ext42Path = path.join(rootDir, 'extension/gnome-42/extension.js');
@@ -54,6 +56,8 @@ const ext45Path = path.join(rootDir, 'extension/gnome-45/extension.js');
 execFileSync(process.execPath, ['--check', ext42Path]);
 const ext45Src = fs.readFileSync(ext45Path, 'utf8');
 assert.ok(!ext45Src.includes('imports.gi'), 'gnome-45 extension must not use legacy imports.gi');
+assert.ok(!ext45Src.includes('affectsInputRegion'), 'gnome-45 extension must not pass removed affectsInputRegion option');
+assert.ok(!ext45Src.includes('vertical: true,\n            style_class'), 'gnome-45 extension must use createVerticalBoxLayout helper for vertical St.BoxLayout');
 assert.ok(ext45Src.includes('export default class AntigravityUsageExtension extends Extension'));
 // Verify ESM parses cleanly using Node's --input-type=module --check
 execFileSync(process.execPath, ['--input-type=module', '--check'], { input: ext45Src });
@@ -313,6 +317,28 @@ for (const [label, filePath] of [['gnome-42', ext42Path], ['gnome-45', ext45Path
     assert.equal(conv1Parsed1h.turns, 1);
     assert.equal(conv1Parsed1h.totalTokens, 25000);
     assert.equal(conv1Parsed1h.primaryModel, 'Claude Sonnet 4.5');
+
+    // GNOME 45-47 vs 48-50 St.BoxLayout compatibility helper (gnome-45 variant)
+    if (label === 'gnome-45') {
+        assert.equal(fn.parseShellMajorVersion('45.2'), 45);
+        assert.equal(fn.parseShellMajorVersion('48.0'), 48);
+        assert.equal(fn.parseShellMajorVersion('50.1'), 50);
+        assert.equal(fn.parseShellMajorVersion(''), 0);
+
+        const props47 = fn.buildVerticalBoxProps({ style_class: 'agy-card', x_expand: true }, 47, 'VERTICAL');
+        assert.equal(props47.vertical, true, 'GNOME 45-47 uses vertical: true');
+        assert.equal('orientation' in props47, false, 'GNOME 45-47 omits orientation');
+        assert.equal(props47.style_class, 'agy-card');
+
+        const props48 = fn.buildVerticalBoxProps({ style_class: 'agy-card', x_expand: true }, 48, 'VERTICAL');
+        assert.equal(props48.orientation, 'VERTICAL', 'GNOME 48+ uses orientation');
+        assert.equal('vertical' in props48, false, 'GNOME 48+ omits deprecated vertical');
+        assert.equal(props48.style_class, 'agy-card');
+
+        const props50 = fn.buildVerticalBoxProps({ style_class: 'agy-groups-box' }, 50, 'VERTICAL');
+        assert.equal(props50.orientation, 'VERTICAL', 'GNOME 50 uses orientation');
+        assert.equal('vertical' in props50, false, 'GNOME 50 omits deprecated vertical');
+    }
 
     console.log(`PASS: ${label}`);
 }

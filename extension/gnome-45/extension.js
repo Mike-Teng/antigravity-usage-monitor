@@ -1,4 +1,4 @@
-/* Antigravity Usage Monitor — GNOME Shell Extension (GNOME 45-48 / Ubuntu 24.04+)
+/* Antigravity Usage Monitor — GNOME Shell Extension (GNOME 45-50 / Ubuntu 24.04+)
  * Displays 5h & Weekly remaining quotas in the top bar with a full-bleed dark
  * hover-to-expand card (non-modal so it never flickers or steals focus).
  */
@@ -11,6 +11,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
@@ -709,6 +710,29 @@ function analyzeLocalTranscripts(windowHours, nowMs = Date.now(), brainDir = nul
     return aggregateTranscripts(parsed, safeHours);
 }
 
+function parseShellMajorVersion(packageVersion) {
+    const match = String(packageVersion || '').match(/^(\d+)/);
+    return match ? Number(match[1]) : 0;
+}
+
+function buildVerticalBoxProps(props = {}, shellMajor = 0, verticalOrientation = null) {
+    if (shellMajor >= 48 && verticalOrientation !== null && verticalOrientation !== undefined) {
+        return {
+            orientation: verticalOrientation,
+            ...props,
+        };
+    }
+    return {
+        vertical: true,
+        ...props,
+    };
+}
+
+function createVerticalBoxLayout(props = {}) {
+    const shellMajor = parseShellMajorVersion(Config.PACKAGE_VERSION);
+    return new St.BoxLayout(buildVerticalBoxProps(props, shellMajor, Clutter.Orientation.VERTICAL));
+}
+
 const AntigravityUsageIndicator = GObject.registerClass(
 class AntigravityUsageIndicator extends PanelMenu.Button {
     _init(extensionPath, extensionVersion = '2.2.0') {
@@ -846,8 +870,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this._boxPointer.style_class = 'agy-popup-boxpointer';
         this._boxPointer.reactive = true;
 
-        const card = new St.BoxLayout({
-            vertical: true,
+        const card = createVerticalBoxLayout({
             style_class: 'agy-card',
             x_expand: true,
         });
@@ -967,15 +990,13 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
 
         card.add_child(header);
 
-        this._groupsBox = new St.BoxLayout({
-            vertical: true,
+        this._groupsBox = createVerticalBoxLayout({
             style_class: 'agy-groups-box',
             x_expand: true,
         });
         card.add_child(this._groupsBox);
 
-        this._statsBox = new St.BoxLayout({
-            vertical: true,
+        this._statsBox = createVerticalBoxLayout({
             style_class: 'agy-stats-box',
             x_expand: true,
             visible: false,
@@ -985,7 +1006,6 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this._boxPointer.bin.set_child(card);
 
         Main.layoutManager.addChrome(this._boxPointer, {
-            affectsInputRegion: true,
             trackFullscreen: true,
         });
         this._boxPointer.hide();
@@ -1318,8 +1338,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this._groupsBox.destroy_all_children();
 
         if (!snapshot.ok) {
-            const errBox = new St.BoxLayout({
-                vertical: true,
+            const errBox = createVerticalBoxLayout({
                 style_class: 'agy-group-box',
                 x_expand: true,
             });
@@ -1362,8 +1381,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
 
         const visible = filterGroups(snapshot.groups, this._onlyGemini);
         if (visible.length === 0) {
-            const emptyBox = new St.BoxLayout({
-                vertical: true,
+            const emptyBox = createVerticalBoxLayout({
                 style_class: 'agy-group-box',
                 x_expand: true,
             });
@@ -1381,8 +1399,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
     }
 
     _buildGroupBox(group) {
-        const box = new St.BoxLayout({
-            vertical: true,
+        const box = createVerticalBoxLayout({
             style_class: 'agy-group-box',
             x_expand: true,
         });
@@ -1521,8 +1538,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this._statsBox.add_child(toolbar);
 
         if (!data || data.totalTurns === 0) {
-            const emptyBox = new St.BoxLayout({
-                vertical: true,
+            const emptyBox = createVerticalBoxLayout({
                 style_class: 'agy-stats-section',
                 x_expand: true,
             });
@@ -1535,8 +1551,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         }
 
         // 1. Per-Model Burn Rate section
-        const modelSection = new St.BoxLayout({
-            vertical: true,
+        const modelSection = createVerticalBoxLayout({
             style_class: 'agy-stats-section',
             x_expand: true,
         });
@@ -1557,8 +1572,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         modelSection.add_child(modelHeadRow);
 
         for (const m of data.models.slice(0, 5)) {
-            const row = new St.BoxLayout({
-                vertical: true,
+            const row = createVerticalBoxLayout({
                 style_class: 'agy-stats-row',
                 x_expand: true,
             });
@@ -1594,8 +1608,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this._statsBox.add_child(modelSection);
 
         // 2. Top Token-Consuming Conversations section
-        const convSection = new St.BoxLayout({
-            vertical: true,
+        const convSection = createVerticalBoxLayout({
             style_class: 'agy-stats-section',
             x_expand: true,
         });
@@ -1605,8 +1618,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         }));
 
         for (const conv of data.topConversations) {
-            const row = new St.BoxLayout({
-                vertical: true,
+            const row = createVerticalBoxLayout({
                 style_class: 'agy-stats-row',
                 x_expand: true,
             });

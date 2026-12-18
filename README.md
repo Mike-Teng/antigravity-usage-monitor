@@ -7,9 +7,9 @@
   <a href="https://github.com/Mike-Teng/antigravity-usage-monitor/releases"><img src="https://img.shields.io/github/v/release/Mike-Teng/antigravity-usage-monitor?label=release" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License: MIT" /></a>
   <img src="https://img.shields.io/badge/Swift-5.9+-F05138?logo=swift&logoColor=white" alt="Swift" />
-  <img src="https://img.shields.io/badge/GNOME-42--48-4A86CF?logo=gnome&logoColor=white" alt="GNOME" />
+  <img src="https://img.shields.io/badge/GNOME-42--50-4A86CF?logo=gnome&logoColor=white" alt="GNOME" />
   <img src="https://img.shields.io/badge/macOS%2013%2B-000000?logo=apple&logoColor=white" alt="macOS" />
-  <img src="https://img.shields.io/badge/Ubuntu%2022.04%20%7C%2024.04-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu" />
+  <img src="https://img.shields.io/badge/Ubuntu%2022.04%20%7C%2024.04%20%7C%2026.04-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu" />
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
   <a href="https://github.com/Mike-Teng/antigravity-usage-monitor/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Mike-Teng/antigravity-usage-monitor/release.yml?logo=github&label=Build%20%26%20Release" alt="Build & Release" /></a>
 </p>
 
-A lightweight, native quota monitor for **macOS 13+** (SwiftUI Menu Bar app) and **Ubuntu 22.04 / 24.04** (GNOME Shell extension) that displays your **Google Antigravity** **5-hour (`5h`)** and **Weekly (`7d`)** remaining quotas right in your menu bar / top bar — with a sleek dark usage card, progress bars, and reset countdowns.
+A lightweight, native quota monitor for **macOS 13+** (SwiftUI Menu Bar app) and **Ubuntu 22.04 / 24.04 / 26.04** (GNOME Shell extension) that displays your **Google Antigravity** **5-hour (`5h`)** and **Weekly (`7d`)** remaining quotas right in your menu bar / top bar — with a sleek dark usage card, progress bars, and reset countdowns.
 
 | macOS Menu Bar | Ubuntu GNOME Top Bar |
 | :---: | :---: |
@@ -25,7 +25,7 @@ A lightweight, native quota monitor for **macOS 13+** (SwiftUI Menu Bar app) and
 
 ## Features
 
-- **Menu Bar / Top Bar Indicator**: Live `5h% · Weekly%` quotas with a color-coded status dot on macOS 13+ and Ubuntu 22.04 / 24.04 (Wayland & X11).
+- **Menu Bar / Top Bar Indicator**: Live `5h% · Weekly%` quotas with a color-coded status dot on macOS 13+ and Ubuntu 22.04 / 24.04 / 26.04 (GNOME 42–50, Wayland & X11).
 - **Dark Usage Card**: Click (macOS) or hover (Ubuntu) to view color-coded bars, reset countdowns, model group tooltips, and a `Gemini` / `All` toggle.
 - **Local Token Analytics**: One-click stats view showing per-model burn rates (`In / Out / Cache`) and top token-consuming conversations (`1h / 5h / 24h / 7d`).
 - **Resilient & Proactive**: Offline stale-cache retention, low-quota (`≤20%`) native alerts, and daily in-card GitHub Releases update checks.
@@ -142,7 +142,7 @@ Uninstall source install:
 <summary><strong>Development &amp; Building <code>.deb</code> Locally</strong></summary>
 
 ```bash
-# Run syntax & parser tests for both GNOME 42-44 and GNOME 45-48
+# Run syntax & parser tests for both GNOME 42-44 and GNOME 45-50
 node tests/test_extension.mjs
 
 # Build dist/ubuntu-antigravity-usage_2.2.0_all.deb

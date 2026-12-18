@@ -19,7 +19,7 @@ mkdir -p \
     "${STAGE_DIR}/usr/share/${PKG_NAME}/gnome-45" \
     "${STAGE_DIR}/usr/share/${PKG_NAME}/shared"
 
-# Install both GNOME 42-44 (Ubuntu 22.04) and GNOME 45-48 (Ubuntu 24.04+) variants
+# Install both GNOME 42-44 (Ubuntu 22.04) and GNOME 45-50 (Ubuntu 24.04+) variants
 install -m 0644 "${ROOT_DIR}/extension/gnome-42/extension.js" \
     "${STAGE_DIR}/usr/share/${PKG_NAME}/gnome-42/extension.js"
 install -m 0644 "${ROOT_DIR}/extension/gnome-42/metadata.json" \
@@ -84,7 +84,7 @@ Depends: gnome-shell (>= 42)
 Homepage: https://github.com/Mike-Teng/antigravity-usage-monitor
 Description: GNOME top bar usage monitor for Google Antigravity
  A native GNOME Shell extension for Ubuntu 22.04 (GNOME 42-44) and
- Ubuntu 24.04+ (GNOME 45-48) that displays Google Antigravity 5-hour (5h)
+ Ubuntu 24.04+ (GNOME 45-50) that displays Google Antigravity 5-hour (5h)
  and Weekly (7d) remaining quotas in the top bar with a hover-to-expand
  dark card.
 EOF
