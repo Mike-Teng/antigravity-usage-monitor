@@ -31,6 +31,9 @@ function loadPureFunctions(filePath) {
             extractConversationTitle,
             parseTranscriptLines,
             aggregateTranscripts,
+            formatTaskBadgeText,
+            isTranscriptRunning,
+            extractRunningSessionInfo,
             parseShellMajorVersion: typeof parseShellMajorVersion === 'function' ? parseShellMajorVersion : undefined,
             buildVerticalBoxProps: typeof buildVerticalBoxProps === 'function' ? buildVerticalBoxProps : undefined,
         };
@@ -319,6 +322,102 @@ for (const [label, filePath] of [['gnome-42', ext42Path], ['gnome-45', ext45Path
     assert.equal(conv1Parsed1h.turns, 1);
     assert.equal(conv1Parsed1h.totalTokens, 25000);
     assert.equal(conv1Parsed1h.primaryModel, 'Claude Sonnet 4.5');
+
+    // Running session / task badge detection
+    assert.equal(fn.formatTaskBadgeText(0), '');
+    assert.equal(fn.formatTaskBadgeText(-2), '');
+    assert.equal(fn.formatTaskBadgeText(1), '1');
+    assert.equal(fn.formatTaskBadgeText(9), '9');
+    assert.equal(fn.formatTaskBadgeText(10), '9+');
+    assert.equal(fn.formatTaskBadgeText(42), '9+');
+
+    const recentTs = '2026-12-17T11:58:00Z';
+    const recentMtimeMs = Date.parse('2026-12-17T11:59:00Z');
+    const staleMtimeMs = Date.parse('2026-12-17T11:40:00Z');
+
+    assert.equal(
+        fn.isTranscriptRunning([
+            JSON.stringify({ type: 'USER_INPUT', created_at: recentTs, content: '<USER_REQUEST>Run build</USER_REQUEST>' }),
+        ], recentMtimeMs, statsNowMs),
+        true,
+        `${label}: recent USER_INPUT is running`
+    );
+    assert.equal(
+        fn.isTranscriptRunning([
+            JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: recentTs, tool_calls: [{ name: 'run_command' }] }),
+        ], recentMtimeMs, statsNowMs),
+        true,
+        `${label}: recent tool_calls is running`
+    );
+    assert.equal(
+        fn.isTranscriptRunning([
+            JSON.stringify({ type: 'GENERIC', created_at: recentTs, content: 'Command exited with code 0' }),
+        ], recentMtimeMs, statsNowMs),
+        true,
+        `${label}: recent GENERIC result is running`
+    );
+    assert.equal(
+        fn.isTranscriptRunning([
+            JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: recentTs, content: 'All done!' }),
+        ], recentMtimeMs, statsNowMs),
+        false,
+        `${label}: final text PLANNER_RESPONSE is idle`
+    );
+    assert.equal(
+        fn.isTranscriptRunning([
+            JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: recentTs, tool_calls: [{ name: 'ask_question' }] }),
+        ], recentMtimeMs, statsNowMs),
+        false,
+        `${label}: ask_question is waiting (idle)`
+    );
+    assert.equal(
+        fn.isTranscriptRunning([
+            JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: recentTs, tool_calls: [{ name: 'swarm_wait' }] }),
+        ], recentMtimeMs, statsNowMs),
+        false,
+        `${label}: swarm_wait is waiting (idle)`
+    );
+    assert.equal(
+        fn.isTranscriptRunning([
+            JSON.stringify({ type: 'SYSTEM_MESSAGE', created_at: recentTs, content: '[Notice] All your subagents and background tasks have been stopped due to server restart.' }),
+        ], recentMtimeMs, statsNowMs),
+        false,
+        `${label}: server restart stopped message is idle`
+    );
+    assert.equal(
+        fn.isTranscriptRunning([
+            JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: recentTs, tool_calls: [{ name: 'run_command' }] }),
+        ], staleMtimeMs, statsNowMs),
+        false,
+        `${label}: stale mtime > 10m is idle`
+    );
+
+    const activeInfo = fn.extractRunningSessionInfo([
+        JSON.stringify({
+            type: 'USER_INPUT',
+            created_at: '2026-12-17T11:55:00Z',
+            content: '<USER_REQUEST>\nFix CI tests\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from Default to Gemini 4 Neon (High).\n</USER_SETTINGS_CHANGE>',
+        }),
+        JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            created_at: recentTs,
+            model: 'gemini-4-neon-high',
+            tool_calls: [{ name: 'run_command' }],
+        }),
+    ], 'deadbeef1234', recentMtimeMs, statsNowMs);
+    assert.ok(activeInfo, `${label}: extractRunningSessionInfo returns object for active session`);
+    assert.equal(activeInfo.conversationId, 'deadbeef1234');
+    assert.equal(activeInfo.title, 'Fix CI tests');
+    assert.equal(activeInfo.model, 'gemini-4-neon-high');
+    assert.equal(activeInfo.lastActivityMs, recentMtimeMs);
+
+    assert.equal(
+        fn.extractRunningSessionInfo([
+            JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: recentTs, content: 'Done' }),
+        ], 'deadbeef1234', recentMtimeMs, statsNowMs),
+        null,
+        `${label}: extractRunningSessionInfo returns null for idle session`
+    );
 
     // GNOME 45-47 vs 48-50 St.BoxLayout compatibility helper (gnome-45 variant)
     if (label === 'gnome-45') {

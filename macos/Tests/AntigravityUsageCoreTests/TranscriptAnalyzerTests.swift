@@ -133,4 +133,100 @@ final class TranscriptAnalyzerTests: XCTestCase {
         XCTAssertEqual(analytics5h.topConversations[0].title, "Heavy CI debugging session")
         XCTAssertEqual(analytics5h.topConversations[0].share, 0.875, accuracy: 0.001)
     }
+
+    func testTaskBadgeTextFormatting() {
+        XCTAssertEqual(TranscriptAnalyzer.formatTaskBadgeText(0), "")
+        XCTAssertEqual(TranscriptAnalyzer.formatTaskBadgeText(-3), "")
+        XCTAssertEqual(TranscriptAnalyzer.formatTaskBadgeText(1), "1")
+        XCTAssertEqual(TranscriptAnalyzer.formatTaskBadgeText(9), "9")
+        XCTAssertEqual(TranscriptAnalyzer.formatTaskBadgeText(10), "9+")
+        XCTAssertEqual(TranscriptAnalyzer.formatTaskBadgeText(25), "9+")
+    }
+
+    func testIsTranscriptRunningHeuristics() {
+        let now = ISO8601DateFormatter().date(from: "2026-12-17T12:00:00Z")!
+        let recentMtime = now.addingTimeInterval(-60)
+        let staleMtime = now.addingTimeInterval(-20 * 60)
+
+        XCTAssertTrue(TranscriptAnalyzer.isTranscriptRunning([
+            #"{"type":"USER_INPUT","created_at":"2026-12-17T11:58:00Z","content":"<USER_REQUEST>Build app</USER_REQUEST>"}"#
+        ], mtime: recentMtime, now: now))
+
+        XCTAssertTrue(TranscriptAnalyzer.isTranscriptRunning([
+            #"{"type":"PLANNER_RESPONSE","created_at":"2026-12-17T11:58:00Z","tool_calls":[{"name":"run_command"}]}"#
+        ], mtime: recentMtime, now: now))
+
+        XCTAssertTrue(TranscriptAnalyzer.isTranscriptRunning([
+            #"{"type":"GENERIC","created_at":"2026-12-17T11:58:00Z","content":"Command exited with code 0"}"#
+        ], mtime: recentMtime, now: now))
+
+        XCTAssertFalse(TranscriptAnalyzer.isTranscriptRunning([
+            #"{"type":"PLANNER_RESPONSE","created_at":"2026-12-17T11:58:00Z","content":"Finished!"}"#
+        ], mtime: recentMtime, now: now))
+
+        XCTAssertFalse(TranscriptAnalyzer.isTranscriptRunning([
+            #"{"type":"PLANNER_RESPONSE","created_at":"2026-12-17T11:58:00Z","tool_calls":[{"name":"ask_question"}]}"#
+        ], mtime: recentMtime, now: now))
+
+        XCTAssertFalse(TranscriptAnalyzer.isTranscriptRunning([
+            #"{"type":"PLANNER_RESPONSE","created_at":"2026-12-17T11:58:00Z","tool_calls":[{"name":"swarm_wait"}]}"#
+        ], mtime: recentMtime, now: now))
+
+        XCTAssertFalse(TranscriptAnalyzer.isTranscriptRunning([
+            #"{"type":"SYSTEM_MESSAGE","created_at":"2026-12-17T11:58:00Z","content":"[Notice] All your subagents and background tasks have been stopped due to server restart."}"#
+        ], mtime: recentMtime, now: now))
+
+        XCTAssertFalse(TranscriptAnalyzer.isTranscriptRunning([
+            #"{"type":"PLANNER_RESPONSE","created_at":"2026-12-17T11:58:00Z","tool_calls":[{"name":"run_command"}]}"#
+        ], mtime: staleMtime, now: now))
+    }
+
+    func testDetectRunningSessionsInDirectory() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("agy-running-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let now = ISO8601DateFormatter().date(from: "2026-12-17T12:00:00Z")!
+
+        func writeTranscript(id: String, lines: [String], mtime: Date) throws {
+            let logDir = tempRoot
+                .appendingPathComponent(id, isDirectory: true)
+                .appendingPathComponent(".system_generated", isDirectory: true)
+                .appendingPathComponent("logs", isDirectory: true)
+            try fm.createDirectory(at: logDir, withIntermediateDirectories: true)
+            let fileURL = logDir.appendingPathComponent("transcript.jsonl")
+            try lines.joined(separator: "\n").write(to: fileURL, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.modificationDate: mtime], ofItemAtPath: fileURL.path)
+        }
+
+        try writeTranscript(
+            id: "sess-running",
+            lines: [
+                #"{"type":"USER_INPUT","created_at":"2026-12-17T11:55:00Z","content":"<USER_REQUEST>\nFix CI tests\n</USER_REQUEST>"}"#,
+                #"{"type":"PLANNER_RESPONSE","created_at":"2026-12-17T11:59:00Z","model":"gemini-4-neon-high","tool_calls":[{"name":"run_command"}]}"#
+            ],
+            mtime: now.addingTimeInterval(-30)
+        )
+        try writeTranscript(
+            id: "sess-idle",
+            lines: [
+                #"{"type":"USER_INPUT","created_at":"2026-12-17T11:50:00Z","content":"<USER_REQUEST>\nQuick chat\n</USER_REQUEST>"}"#,
+                #"{"type":"PLANNER_RESPONSE","created_at":"2026-12-17T11:58:00Z","content":"All set."}"#
+            ],
+            mtime: now.addingTimeInterval(-60)
+        )
+        try writeTranscript(
+            id: "sess-stale",
+            lines: [
+                #"{"type":"PLANNER_RESPONSE","created_at":"2026-12-17T11:00:00Z","tool_calls":[{"name":"run_command"}]}"#
+            ],
+            mtime: now.addingTimeInterval(-30 * 60)
+        )
+
+        let snapshot = TranscriptAnalyzer.detectRunningSessions(brainDir: tempRoot, now: now)
+        XCTAssertEqual(snapshot.count, 1)
+        XCTAssertEqual(snapshot.sessions[0].conversationId, "sess-running")
+        XCTAssertEqual(snapshot.sessions[0].title, "Fix CI tests")
+        XCTAssertEqual(snapshot.sessions[0].model, "gemini-4-neon-high")
+    }
 }

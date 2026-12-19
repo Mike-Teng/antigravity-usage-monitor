@@ -5,6 +5,7 @@ import SwiftUI
 private struct LaunchConfig {
     let intervalSeconds: TimeInterval
     let isDemo: Bool
+    let demoRunningTasks: Int
     let isCheck: Bool
     let agyPath: String?
     let onlyGeminiOverride: Bool?
@@ -12,6 +13,7 @@ private struct LaunchConfig {
     static func fromArguments(_ args: [String] = CommandLine.arguments) -> LaunchConfig {
         var interval: TimeInterval = 60
         var demo = false
+        var demoTasks = 0
         var check = false
         var agyPath: String?
         var onlyGemini: Bool?
@@ -21,6 +23,11 @@ private struct LaunchConfig {
             switch args[idx] {
             case "--demo":
                 demo = true
+            case "--demo-tasks":
+                if idx + 1 < args.count, let value = Int(args[idx + 1]) {
+                    demoTasks = max(0, value)
+                    idx += 1
+                }
             case "--check":
                 check = true
             case "--only-gemini":
@@ -46,6 +53,7 @@ private struct LaunchConfig {
         return LaunchConfig(
             intervalSeconds: interval,
             isDemo: demo,
+            demoRunningTasks: demoTasks,
             isCheck: check,
             agyPath: agyPath,
             onlyGeminiOverride: onlyGemini
@@ -54,11 +62,22 @@ private struct LaunchConfig {
 }
 
 private enum MenuBarStatusIcon {
-    private static let okImage = renderImage(for: .ok)
-    private static let warnImage = renderImage(for: .warn)
-    private static let critImage = renderImage(for: .crit)
+    private static let okImage = renderIdleImage(for: .ok)
+    private static let warnImage = renderIdleImage(for: .warn)
+    private static let critImage = renderIdleImage(for: .crit)
+    private static var badgeCache: [String: NSImage] = [:]
 
-    static func image(for severity: UsageSeverity) -> NSImage {
+    static func image(for severity: UsageSeverity, runningCount: Int = 0) -> NSImage {
+        if runningCount > 0 {
+            let badgeText = TranscriptAnalyzer.formatTaskBadgeText(runningCount)
+            let key = "\(severity)-\(badgeText)"
+            if let cached = badgeCache[key] {
+                return cached
+            }
+            let rendered = renderTaskBadgeImage(text: badgeText, severity: severity)
+            badgeCache[key] = rendered
+            return rendered
+        }
         switch severity {
         case .ok: return okImage
         case .warn: return warnImage
@@ -66,7 +85,49 @@ private enum MenuBarStatusIcon {
         }
     }
 
-    private static func renderImage(for severity: UsageSeverity) -> NSImage {
+    private static func borderColor(for severity: UsageSeverity) -> NSColor {
+        switch severity {
+        case .ok:
+            return NSColor(srgbRed: 52 / 255, green: 211 / 255, blue: 153 / 255, alpha: 1.0)
+        case .warn:
+            return NSColor(srgbRed: 251 / 255, green: 191 / 255, blue: 36 / 255, alpha: 1.0)
+        case .crit:
+            return NSColor(srgbRed: 248 / 255, green: 113 / 255, blue: 113 / 255, alpha: 1.0)
+        }
+    }
+
+    private static func renderTaskBadgeImage(text: String, severity: UsageSeverity) -> NSImage {
+        let size = NSSize(width: 16, height: 16)
+        let image = NSImage(size: size, flipped: false) { _ in
+            let bgRect = NSRect(x: 1, y: 1, width: 14, height: 14)
+            let bgPath = NSBezierPath(roundedRect: bgRect, xRadius: 3.8, yRadius: 3.8)
+            NSColor(srgbRed: 22 / 255, green: 36 / 255, blue: 61 / 255, alpha: 1.0).setFill()
+            bgPath.fill()
+
+            borderColor(for: severity).setStroke()
+            bgPath.lineWidth = 1.3
+            bgPath.stroke()
+
+            let fontSize: CGFloat = text.count > 1 ? 8.5 : 10.5
+            let font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor(srgbRed: 248 / 255, green: 250 / 255, blue: 252 / 255, alpha: 1.0)
+            ]
+            let attrStr = NSAttributedString(string: text, attributes: attrs)
+            let textSize = attrStr.size()
+            let drawOrigin = NSPoint(
+                x: bgRect.midX - textSize.width / 2.0,
+                y: bgRect.midY - textSize.height / 2.0 - 0.3
+            )
+            attrStr.draw(at: drawOrigin)
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    private static func renderIdleImage(for severity: UsageSeverity) -> NSImage {
         let size = NSSize(width: 16, height: 16)
         let image = NSImage(size: size, flipped: false) { _ in
             // Dark rounded squircle badge so the icon stays legible on both light & dark menu bars
@@ -177,6 +238,7 @@ struct AntigravityUsageApp: App {
             wrappedValue: UsageViewModel(
                 intervalSeconds: config.intervalSeconds,
                 isDemo: config.isDemo,
+                demoRunningTasks: config.demoRunningTasks,
                 agyPath: config.agyPath,
                 onlyGeminiOverride: config.onlyGeminiOverride
             )
@@ -188,7 +250,7 @@ struct AntigravityUsageApp: App {
             MenuBarView(viewModel: viewModel)
         } label: {
             HStack(spacing: 5) {
-                Image(nsImage: MenuBarStatusIcon.image(for: viewModel.menuBarSeverity))
+                Image(nsImage: MenuBarStatusIcon.image(for: viewModel.menuBarSeverity, runningCount: viewModel.runningTaskCount))
                 Text(viewModel.menuBarTitle)
                     .font(.system(size: 12, weight: .medium))
                     .monospacedDigit()

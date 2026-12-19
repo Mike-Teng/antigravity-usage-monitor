@@ -17,6 +17,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 const REFRESH_INTERVAL_SECONDS = 60;
+const RUNNING_POLL_INTERVAL_SECONDS = 8;
+const RUNNING_RECENCY_MS = 10 * 60 * 1000;
+const WAITING_TOOL_NAMES = ['ask_question', 'swarm_wait'];
 const HOVER_POLL_INTERVAL_MS = 150;
 const BAR_TRACK_WIDTH = 130;
 const STATS_WINDOWS_HOURS = [1, 5, 24, 168];
@@ -710,6 +713,221 @@ function analyzeLocalTranscripts(windowHours, nowMs = Date.now(), brainDir = nul
     return aggregateTranscripts(parsed, safeHours);
 }
 
+function formatTaskBadgeText(count) {
+    if (!Number.isFinite(count) || count <= 0) {
+        return '';
+    }
+    const n = Math.floor(count);
+    return n > 9 ? '9+' : String(n);
+}
+
+function findLastTranscriptEntry(lines) {
+    if (!Array.isArray(lines)) {
+        return null;
+    }
+    for (let i = lines.length - 1; i >= 0; i--) {
+        const raw = lines[i];
+        if (typeof raw !== 'string') {
+            continue;
+        }
+        const trimmed = raw.trim();
+        if (!trimmed) {
+            continue;
+        }
+        try {
+            const entry = JSON.parse(trimmed);
+            if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+                return entry;
+            }
+        } catch (_e) {
+            // Skip malformed trailing line (e.g. partial write)
+        }
+    }
+    return null;
+}
+
+function isTranscriptRunning(lines, mtimeMs, nowMs, recencyMs = RUNNING_RECENCY_MS) {
+    const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const safeRecency = Number.isFinite(recencyMs) && recencyMs > 0 ? recencyMs : RUNNING_RECENCY_MS;
+    if (Number.isFinite(mtimeMs) && (safeNow - mtimeMs) > safeRecency) {
+        return false;
+    }
+
+    const lastEntry = findLastTranscriptEntry(lines);
+    if (!lastEntry) {
+        return false;
+    }
+
+    const entryTs = typeof lastEntry.created_at === 'string' ? Date.parse(lastEntry.created_at) : NaN;
+    const effectiveMs = Math.max(
+        Number.isFinite(entryTs) ? entryTs : 0,
+        Number.isFinite(mtimeMs) ? mtimeMs : 0
+    );
+    if (effectiveMs <= 0 || (safeNow - effectiveMs) > safeRecency) {
+        return false;
+    }
+
+    const status = typeof lastEntry.status === 'string' ? lastEntry.status.toUpperCase() : '';
+    if (status === 'RUNNING' || status === 'IN_PROGRESS' || status === 'PENDING') {
+        return true;
+    }
+
+    if (lastEntry.type === 'USER_INPUT' || lastEntry.type === 'GENERIC') {
+        return true;
+    }
+
+    if (lastEntry.type === 'SYSTEM_MESSAGE') {
+        const sysText = typeof lastEntry.content === 'string'
+            ? lastEntry.content
+            : (typeof lastEntry.text === 'string' ? lastEntry.text : '');
+        return !sysText.toLowerCase().includes('have been stopped due to server restart');
+    }
+
+    if (lastEntry.type === 'PLANNER_RESPONSE') {
+        if (Array.isArray(lastEntry.tool_calls) && lastEntry.tool_calls.length > 0) {
+            const allWaiting = lastEntry.tool_calls.every(
+                tc => tc && typeof tc.name === 'string' && WAITING_TOOL_NAMES.includes(tc.name)
+            );
+            return !allWaiting;
+        }
+        return false;
+    }
+
+    return false;
+}
+
+function extractRunningSessionInfo(lines, conversationId, mtimeMs, nowMs, recencyMs = RUNNING_RECENCY_MS) {
+    if (!isTranscriptRunning(lines, mtimeMs, nowMs, recencyMs)) {
+        return null;
+    }
+
+    let currentModel = 'Default';
+    let title = null;
+    let lastActivityMs = Number.isFinite(mtimeMs) ? mtimeMs : 0;
+    const fallbackPrefix = String(conversationId || '').slice(0, 8);
+
+    if (Array.isArray(lines)) {
+        for (const rawLine of lines) {
+            if (typeof rawLine !== 'string') {
+                continue;
+            }
+            const trimmed = rawLine.trim();
+            if (!trimmed) {
+                continue;
+            }
+            let entry;
+            try {
+                entry = JSON.parse(trimmed);
+            } catch (_e) {
+                continue;
+            }
+            if (!entry || typeof entry !== 'object') {
+                continue;
+            }
+
+            if (entry.type === 'USER_INPUT') {
+                const text = typeof entry.content === 'string'
+                    ? entry.content
+                    : (typeof entry.text === 'string' ? entry.text : '');
+                if (!title && text) {
+                    const candidate = extractConversationTitle(text, conversationId);
+                    if (candidate && candidate !== fallbackPrefix) {
+                        title = candidate;
+                    }
+                }
+                const switched = extractModelFromUserInput(text);
+                if (switched) {
+                    currentModel = switched;
+                } else if (typeof entry.model === 'string' && entry.model.trim()) {
+                    currentModel = entry.model.trim();
+                }
+            } else if (entry.type === 'PLANNER_RESPONSE') {
+                if (typeof entry.model === 'string' && entry.model.trim()) {
+                    currentModel = entry.model.trim();
+                }
+            }
+
+            const ts = typeof entry.created_at === 'string' ? Date.parse(entry.created_at) : NaN;
+            if (Number.isFinite(ts) && ts > lastActivityMs) {
+                lastActivityMs = ts;
+            }
+        }
+    }
+
+    return {
+        conversationId: String(conversationId || ''),
+        title: title || fallbackPrefix || 'unknown',
+        model: currentModel,
+        lastActivityMs,
+    };
+}
+
+function detectRunningSessions(nowMs = Date.now(), brainDir = null, recencyMs = RUNNING_RECENCY_MS) {
+    const cutoffMs = nowMs - recencyMs;
+    const rootPath = brainDir || GLib.build_filenamev([
+        GLib.get_home_dir(),
+        '.gemini',
+        'antigravity',
+        'brain',
+    ]);
+
+    const sessions = [];
+    try {
+        const rootFile = Gio.File.new_for_path(rootPath);
+        if (!rootFile.query_exists(null)) {
+            return {count: 0, sessions: []};
+        }
+        const enumerator = rootFile.enumerate_children(
+            'standard::name,standard::type',
+            Gio.FileQueryInfoFlags.NONE,
+            null
+        );
+        let info;
+        while ((info = enumerator.next_file(null)) !== null) {
+            if (info.get_file_type() !== Gio.FileType.DIRECTORY) {
+                continue;
+            }
+            const convId = info.get_name();
+            const transcriptPath = GLib.build_filenamev([
+                rootPath,
+                convId,
+                '.system_generated',
+                'logs',
+                'transcript.jsonl',
+            ]);
+            try {
+                const file = Gio.File.new_for_path(transcriptPath);
+                if (!file.query_exists(null)) {
+                    continue;
+                }
+                const stat = file.query_info('time::modified', Gio.FileQueryInfoFlags.NONE, null);
+                const mtimeMs = stat.get_attribute_uint64('time::modified') * 1000;
+                if (mtimeMs > 0 && mtimeMs < cutoffMs) {
+                    continue;
+                }
+                const [ok, bytes] = file.load_contents(null);
+                if (!ok) {
+                    continue;
+                }
+                const text = new TextDecoder('utf-8').decode(bytes);
+                const lines = text.split('\n');
+                const active = extractRunningSessionInfo(lines, convId, mtimeMs, nowMs, recencyMs);
+                if (active) {
+                    sessions.push(active);
+                }
+            } catch (_e) {
+                // Skip unreadable conversation transcript
+            }
+        }
+        enumerator.close(null);
+    } catch (_e) {
+        return {count: 0, sessions: []};
+    }
+
+    sessions.sort((a, b) => b.lastActivityMs - a.lastActivityMs);
+    return {count: sessions.length, sessions};
+}
+
 function parseShellMajorVersion(packageVersion) {
     const match = String(packageVersion || '').match(/^(\d+)/);
     return match ? Number(match[1]) : 0;
@@ -768,10 +986,13 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             ? config.stats_window_hours
             : 5;
         this._statsData = null;
+        this._panelSeverity = 'ok';
+        this._runningSessions = {count: 0, sessions: []};
         this._loading = false;
         this._checkingUpdate = false;
         this._destroyed = false;
         this._pollTimerId = 0;
+        this._runningPollTimerId = 0;
         this._countdownTimerId = 0;
         this._hoverPollId = 0;
         this._outsideTicks = 0;
@@ -788,6 +1009,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this._setupHoverBehavior();
 
         this._triggerRefresh();
+        this._refreshRunningSessions();
         this._checkForUpdatesIfDue();
         this._pollTimerId = GLib.timeout_add_seconds(
             GLib.PRIORITY_DEFAULT,
@@ -795,6 +1017,14 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             () => {
                 this._triggerRefresh();
                 this._checkForUpdatesIfDue();
+                return GLib.SOURCE_CONTINUE;
+            }
+        );
+        this._runningPollTimerId = GLib.timeout_add_seconds(
+            GLib.PRIORITY_DEFAULT,
+            RUNNING_POLL_INTERVAL_SECONDS,
+            () => {
+                this._refreshRunningSessions();
                 return GLib.SOURCE_CONTINUE;
             }
         );
@@ -840,11 +1070,12 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             panelBox.add_child(this._panelIcon);
         } else {
             if (this._appGIcon) {
-                panelBox.add_child(new St.Icon({
+                this._panelIcon = new St.Icon({
                     gicon: this._appGIcon,
                     style_class: 'agy-panel-icon',
                     y_align: Clutter.ActorAlign.CENTER,
-                }));
+                });
+                panelBox.add_child(this._panelIcon);
             }
             this._dotLabel = new St.Label({
                 text: '●',
@@ -853,6 +1084,14 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             });
             panelBox.add_child(this._dotLabel);
         }
+
+        this._panelTaskBadge = new St.Label({
+            text: '',
+            style_class: 'agy-panel-task-badge agy-task-badge-ok',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+        panelBox.add_child(this._panelTaskBadge);
 
         this._panelLabel = new St.Label({
             text: 'AGY …',
@@ -982,6 +1221,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         });
         this._refreshBtn.connect('clicked', () => {
             this._triggerRefresh();
+            this._refreshRunningSessions();
             if (this._showStats) {
                 this._refreshStats();
             }
@@ -995,6 +1235,13 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             x_expand: true,
         });
         card.add_child(this._groupsBox);
+
+        this._runningBox = createVerticalBoxLayout({
+            style_class: 'agy-running-box',
+            x_expand: true,
+            visible: false,
+        });
+        card.add_child(this._runningBox);
 
         this._statsBox = createVerticalBoxLayout({
             style_class: 'agy-stats-box',
@@ -1023,6 +1270,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         this.add_style_pseudo_class('active');
         this._outsideTicks = 0;
         this._ensureHoverWatcher();
+        this._refreshRunningSessions();
         if (this._showStats) {
             this._refreshStats();
         }
@@ -1279,14 +1527,110 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
     }
 
     _setPanelSeverity(level) {
+        this._panelSeverity = level;
         if (this._panelIcon && this._panelIcons[level]) {
             this._panelIcon.gicon = this._panelIcons[level];
+        }
+        if (this._panelTaskBadge) {
+            this._panelTaskBadge.remove_style_class_name('agy-task-badge-ok');
+            this._panelTaskBadge.remove_style_class_name('agy-task-badge-warn');
+            this._panelTaskBadge.remove_style_class_name('agy-task-badge-crit');
+            this._panelTaskBadge.add_style_class_name(`agy-task-badge-${level}`);
         }
         if (this._dotLabel) {
             this._dotLabel.remove_style_class_name('agy-level-ok');
             this._dotLabel.remove_style_class_name('agy-level-warn');
             this._dotLabel.remove_style_class_name('agy-level-crit');
             this._dotLabel.add_style_class_name(`agy-level-${level}`);
+        }
+    }
+
+    _refreshRunningSessions() {
+        if (this._destroyed) {
+            return;
+        }
+        this._runningSessions = detectRunningSessions(Date.now());
+        this._updatePanelTaskBadge();
+        this._renderRunningSessions();
+    }
+
+    _updatePanelTaskBadge() {
+        const count = (this._runningSessions && this._runningSessions.count) || 0;
+        const badgeText = formatTaskBadgeText(count);
+        const showBadge = badgeText.length > 0;
+
+        if (this._panelIcon) {
+            this._panelIcon.visible = !showBadge;
+        }
+        if (this._dotLabel) {
+            this._dotLabel.visible = !showBadge;
+        }
+        if (this._panelTaskBadge) {
+            this._panelTaskBadge.text = badgeText;
+            if (badgeText.length > 1) {
+                this._panelTaskBadge.add_style_class_name('agy-panel-task-badge-compact');
+            } else {
+                this._panelTaskBadge.remove_style_class_name('agy-panel-task-badge-compact');
+            }
+            this._panelTaskBadge.visible = showBadge;
+        }
+    }
+
+    _renderRunningSessions() {
+        if (!this._runningBox) {
+            return;
+        }
+        this._runningBox.destroy_all_children();
+        const count = (this._runningSessions && this._runningSessions.count) || 0;
+        if (count <= 0) {
+            this._runningBox.visible = false;
+            return;
+        }
+        this._runningBox.visible = true;
+
+        const headerRow = new St.BoxLayout({
+            style_class: 'agy-running-header',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        headerRow.add_child(new St.Label({
+            text: '●',
+            style_class: 'agy-running-dot',
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        headerRow.add_child(new St.Label({
+            text: count === 1 ? '1 Running Task' : `${count} Running Tasks`,
+            style_class: 'agy-running-title',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._runningBox.add_child(headerRow);
+
+        const sessions = this._runningSessions.sessions.slice(0, 4);
+        for (const sess of sessions) {
+            const row = new St.BoxLayout({
+                style_class: 'agy-running-item',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            const nameLabel = new St.Label({
+                text: sess.title,
+                style_class: 'agy-running-name',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            nameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            row.add_child(nameLabel);
+
+            const modelLabel = new St.Label({
+                text: sess.model,
+                style_class: 'agy-running-model',
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            modelLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            row.add_child(modelLabel);
+
+            this._runningBox.add_child(row);
         }
     }
 
@@ -1715,6 +2059,10 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         if (this._pollTimerId) {
             GLib.source_remove(this._pollTimerId);
             this._pollTimerId = 0;
+        }
+        if (this._runningPollTimerId) {
+            GLib.source_remove(this._runningPollTimerId);
+            this._runningPollTimerId = 0;
         }
         if (this._countdownTimerId) {
             GLib.source_remove(this._countdownTimerId);
