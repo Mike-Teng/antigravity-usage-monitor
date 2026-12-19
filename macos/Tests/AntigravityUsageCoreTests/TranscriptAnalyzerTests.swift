@@ -223,10 +223,68 @@ final class TranscriptAnalyzerTests: XCTestCase {
             mtime: now.addingTimeInterval(-30 * 60)
         )
 
-        let snapshot = TranscriptAnalyzer.detectRunningSessions(brainDir: tempRoot, now: now)
+        let snapshot = TranscriptAnalyzer.detectRunningSessions(brainDir: tempRoot, now: now, useCache: false)
         XCTAssertEqual(snapshot.count, 1)
         XCTAssertEqual(snapshot.sessions[0].conversationId, "sess-running")
         XCTAssertEqual(snapshot.sessions[0].title, "Fix CI tests")
         XCTAssertEqual(snapshot.sessions[0].model, "gemini-4-neon-high")
+    }
+
+    func testHeadTailSlicingAndMtimeCacheOnLargeTranscript() throws {
+        TranscriptAnalyzer.clearRunningSessionCache()
+        defer { TranscriptAnalyzer.clearRunningSessionCache() }
+
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("agy-slice-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let now = ISO8601DateFormatter().date(from: "2026-12-17T12:00:00Z")!
+        let logDir = tempRoot
+            .appendingPathComponent("conv-large", isDirectory: true)
+            .appendingPathComponent(".system_generated", isDirectory: true)
+            .appendingPathComponent("logs", isDirectory: true)
+        try fm.createDirectory(at: logDir, withIntermediateDirectories: true)
+        let fileURL = logDir.appendingPathComponent("transcript.jsonl")
+
+        var lines: [String] = [
+            #"{"type":"USER_INPUT","created_at":"2026-12-17T11:00:00Z","content":"<USER_REQUEST>\nLarge multi-MB refactor\n</USER_REQUEST>"}"#
+        ]
+        let filler = #"{"type":"GENERIC","created_at":"2026-12-17T11:30:00Z","content":""# + String(repeating: "x", count: 1024) + #""}"#
+        for _ in 0..<180 {
+            lines.append(filler)
+        }
+        lines.append(#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-17T11:59:00Z","model":"gemini-4-hydrogen-high","tool_calls":[{"name":"run_command"}]}"#)
+
+        let mtime1 = now.addingTimeInterval(-30)
+        try lines.joined(separator: "\n").write(to: fileURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.modificationDate: mtime1], ofItemAtPath: fileURL.path)
+
+        // First scan (cold cache): reads head + tail only and extracts real title + latest model
+        let first = TranscriptAnalyzer.detectRunningSessions(brainDir: tempRoot, now: now, useCache: true)
+        XCTAssertEqual(first.count, 1)
+        XCTAssertEqual(first.sessions[0].title, "Large multi-MB refactor")
+        XCTAssertEqual(first.sessions[0].model, "gemini-4-hydrogen-high")
+
+        // Second scan (warm cache hit, same mtime & size)
+        let second = TranscriptAnalyzer.detectRunningSessions(brainDir: tempRoot, now: now, useCache: true)
+        XCTAssertEqual(second.count, 1)
+        XCTAssertEqual(second.sessions[0].title, "Large multi-MB refactor")
+
+        // Cache expires cleanly when now advances past recency window
+        let expired = TranscriptAnalyzer.detectRunningSessions(
+            brainDir: tempRoot,
+            now: now.addingTimeInterval(15 * 60),
+            useCache: true
+        )
+        XCTAssertEqual(expired.count, 0)
+
+        // Re-scan with updated file ending in idle PLANNER_RESPONSE invalidates cache
+        lines.append(#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-17T11:59:45Z","model":"gemini-4-hydrogen-high","content":"All done."}"#)
+        let mtime2 = now.addingTimeInterval(-10)
+        try lines.joined(separator: "\n").write(to: fileURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.modificationDate: mtime2], ofItemAtPath: fileURL.path)
+
+        let afterIdle = TranscriptAnalyzer.detectRunningSessions(brainDir: tempRoot, now: now, useCache: true)
+        XCTAssertEqual(afterIdle.count, 0)
     }
 }

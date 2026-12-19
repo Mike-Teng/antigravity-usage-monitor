@@ -14,7 +14,10 @@ const PanelMenu = imports.ui.panelMenu;
 const REFRESH_INTERVAL_SECONDS = 60;
 const RUNNING_POLL_INTERVAL_SECONDS = 8;
 const RUNNING_RECENCY_MS = 10 * 60 * 1000;
+const RUNNING_HEAD_BYTES = 16 * 1024;
+const RUNNING_TAIL_BYTES = 128 * 1024;
 const WAITING_TOOL_NAMES = ['ask_question', 'swarm_wait'];
+const _runningSessionCache = new Map();
 const HOVER_POLL_INTERVAL_MS = 150;
 const BAR_TRACK_WIDTH = 130;
 const STATS_WINDOWS_HOURS = [1, 5, 24, 168];
@@ -791,73 +794,172 @@ function isTranscriptRunning(lines, mtimeMs, nowMs, recencyMs = RUNNING_RECENCY_
     return false;
 }
 
-function extractRunningSessionInfo(lines, conversationId, mtimeMs, nowMs, recencyMs = RUNNING_RECENCY_MS) {
-    if (!isTranscriptRunning(lines, mtimeMs, nowMs, recencyMs)) {
+function extractFirstTitleFromLines(lines, conversationId) {
+    if (!Array.isArray(lines)) {
         return null;
     }
-
-    let currentModel = 'Default';
-    let title = null;
-    let lastActivityMs = Number.isFinite(mtimeMs) ? mtimeMs : 0;
     const fallbackPrefix = String(conversationId || '').slice(0, 8);
-
-    if (Array.isArray(lines)) {
-        for (const rawLine of lines) {
-            if (typeof rawLine !== 'string') {
-                continue;
-            }
-            const trimmed = rawLine.trim();
-            if (!trimmed) {
-                continue;
-            }
-            let entry;
-            try {
-                entry = JSON.parse(trimmed);
-            } catch (_e) {
-                continue;
-            }
-            if (!entry || typeof entry !== 'object') {
-                continue;
-            }
-
-            if (entry.type === 'USER_INPUT') {
-                const text = typeof entry.content === 'string'
-                    ? entry.content
-                    : (typeof entry.text === 'string' ? entry.text : '');
-                if (!title && text) {
-                    const candidate = extractConversationTitle(text, conversationId);
-                    if (candidate && candidate !== fallbackPrefix) {
-                        title = candidate;
-                    }
-                }
-                const switched = extractModelFromUserInput(text);
-                if (switched) {
-                    currentModel = switched;
-                } else if (typeof entry.model === 'string' && entry.model.trim()) {
-                    currentModel = entry.model.trim();
-                }
-            } else if (entry.type === 'PLANNER_RESPONSE') {
-                if (typeof entry.model === 'string' && entry.model.trim()) {
-                    currentModel = entry.model.trim();
-                }
-            }
-
-            const ts = typeof entry.created_at === 'string' ? Date.parse(entry.created_at) : NaN;
-            if (Number.isFinite(ts) && ts > lastActivityMs) {
-                lastActivityMs = ts;
+    for (const rawLine of lines) {
+        if (typeof rawLine !== 'string') {
+            continue;
+        }
+        const trimmed = rawLine.trim();
+        if (!trimmed) {
+            continue;
+        }
+        let entry;
+        try {
+            entry = JSON.parse(trimmed);
+        } catch (_e) {
+            continue;
+        }
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.type !== 'USER_INPUT') {
+            continue;
+        }
+        const text = typeof entry.content === 'string'
+            ? entry.content
+            : (typeof entry.text === 'string' ? entry.text : '');
+        if (text) {
+            const candidate = extractConversationTitle(text, conversationId);
+            if (candidate && candidate !== fallbackPrefix && candidate !== 'unknown') {
+                return candidate;
             }
         }
     }
+    return null;
+}
+
+function extractLatestModelFromLines(lines) {
+    if (!Array.isArray(lines)) {
+        return 'Default';
+    }
+    for (let i = lines.length - 1; i >= 0; i--) {
+        const rawLine = lines[i];
+        if (typeof rawLine !== 'string') {
+            continue;
+        }
+        const trimmed = rawLine.trim();
+        if (!trimmed) {
+            continue;
+        }
+        let entry;
+        try {
+            entry = JSON.parse(trimmed);
+        } catch (_e) {
+            continue;
+        }
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            continue;
+        }
+        if (entry.type === 'PLANNER_RESPONSE') {
+            if (typeof entry.model === 'string' && entry.model.trim()) {
+                return entry.model.trim();
+            }
+        } else if (entry.type === 'USER_INPUT') {
+            const text = typeof entry.content === 'string'
+                ? entry.content
+                : (typeof entry.text === 'string' ? entry.text : '');
+            const switched = extractModelFromUserInput(text);
+            if (switched) {
+                return switched;
+            }
+            if (typeof entry.model === 'string' && entry.model.trim()) {
+                return entry.model.trim();
+            }
+        }
+    }
+    return 'Default';
+}
+
+function extractRunningSessionFromSlices(
+    tailLines,
+    headLines,
+    conversationId,
+    mtimeMs,
+    nowMs,
+    recencyMs = RUNNING_RECENCY_MS,
+    cachedTitle = null
+) {
+    const resolvedTitle = cachedTitle
+        || extractFirstTitleFromLines(headLines, conversationId)
+        || extractFirstTitleFromLines(tailLines, conversationId);
+
+    if (!isTranscriptRunning(tailLines, mtimeMs, nowMs, recencyMs)) {
+        return {
+            isRunning: false,
+            title: resolvedTitle,
+            model: null,
+            lastActivityMs: Number.isFinite(mtimeMs) ? mtimeMs : 0,
+        };
+    }
+
+    const fallbackPrefix = String(conversationId || '').slice(0, 8);
+    let lastActivityMs = Number.isFinite(mtimeMs) ? mtimeMs : 0;
+    const lastEntry = findLastTranscriptEntry(tailLines);
+    if (lastEntry) {
+        const ts = typeof lastEntry.created_at === 'string' ? Date.parse(lastEntry.created_at) : NaN;
+        if (Number.isFinite(ts) && ts > lastActivityMs) {
+            lastActivityMs = ts;
+        }
+    }
+
+    let model = extractLatestModelFromLines(tailLines);
+    if (model === 'Default' && headLines && headLines !== tailLines) {
+        model = extractLatestModelFromLines(headLines);
+    }
 
     return {
+        isRunning: true,
         conversationId: String(conversationId || ''),
-        title: title || fallbackPrefix || 'unknown',
-        model: currentModel,
+        title: resolvedTitle || fallbackPrefix || 'unknown',
+        model,
         lastActivityMs,
     };
 }
 
-function detectRunningSessions(nowMs = Date.now(), brainDir = null, recencyMs = RUNNING_RECENCY_MS) {
+function extractRunningSessionInfo(lines, conversationId, mtimeMs, nowMs, recencyMs = RUNNING_RECENCY_MS) {
+    const res = extractRunningSessionFromSlices(lines, lines, conversationId, mtimeMs, nowMs, recencyMs, null);
+    if (!res.isRunning) {
+        return null;
+    }
+    return {
+        conversationId: res.conversationId,
+        title: res.title,
+        model: res.model,
+        lastActivityMs: res.lastActivityMs,
+    };
+}
+
+function readFileSliceUtf8(file, offset, length) {
+    let stream = null;
+    try {
+        stream = file.read(null);
+        if (offset > 0) {
+            stream.seek(offset, GLib.SeekType.SET, null);
+        }
+        const gbytes = stream.read_bytes(length, null);
+        const data = gbytes.get_data();
+        if (!data || data.length === 0) {
+            return '';
+        }
+        return new TextDecoder('utf-8').decode(data);
+    } finally {
+        if (stream) {
+            try {
+                stream.close(null);
+            } catch (_e) {
+                // Ignore stream close errors
+            }
+        }
+    }
+}
+
+function detectRunningSessions(
+    nowMs = Date.now(),
+    brainDir = null,
+    recencyMs = RUNNING_RECENCY_MS,
+    cache = _runningSessionCache
+) {
     const cutoffMs = nowMs - recencyMs;
     const rootPath = brainDir || GLib.build_filenamev([
         GLib.get_home_dir(),
@@ -866,10 +968,14 @@ function detectRunningSessions(nowMs = Date.now(), brainDir = null, recencyMs = 
         'brain',
     ]);
 
+    const seenIds = new Set();
     const sessions = [];
     try {
         const rootFile = Gio.File.new_for_path(rootPath);
         if (!rootFile.query_exists(null)) {
+            if (cache) {
+                cache.clear();
+            }
             return { count: 0, sessions: [] };
         }
         const enumerator = rootFile.enumerate_children(
@@ -895,20 +1001,76 @@ function detectRunningSessions(nowMs = Date.now(), brainDir = null, recencyMs = 
                 if (!file.query_exists(null)) {
                     continue;
                 }
-                const stat = file.query_info('time::modified', Gio.FileQueryInfoFlags.NONE, null);
+                const stat = file.query_info('time::modified,standard::size', Gio.FileQueryInfoFlags.NONE, null);
                 const mtimeMs = stat.get_attribute_uint64('time::modified') * 1000;
                 if (mtimeMs > 0 && mtimeMs < cutoffMs) {
                     continue;
                 }
-                const [ok, bytes] = file.load_contents(null);
-                if (!ok) {
+                const fileSize = stat.get_size();
+                seenIds.add(convId);
+
+                const cached = cache ? cache.get(convId) : null;
+                if (cached && cached.mtimeMs === mtimeMs && cached.size === fileSize) {
+                    if (cached.isRunning && (nowMs - cached.lastActivityMs) <= recencyMs) {
+                        sessions.push({
+                            conversationId: convId,
+                            title: cached.title || convId.slice(0, 8) || 'unknown',
+                            model: cached.model || 'Default',
+                            lastActivityMs: cached.lastActivityMs,
+                        });
+                    }
                     continue;
                 }
-                const text = new TextDecoder('utf-8').decode(bytes);
-                const lines = text.split('\n');
-                const active = extractRunningSessionInfo(lines, convId, mtimeMs, nowMs, recencyMs);
-                if (active) {
-                    sessions.push(active);
+
+                let tailLines = [];
+                let headLines = [];
+                if (fileSize <= RUNNING_TAIL_BYTES) {
+                    const fullText = readFileSliceUtf8(file, 0, Math.max(1, fileSize));
+                    tailLines = fullText.split('\n');
+                    headLines = tailLines;
+                } else {
+                    const tailOffset = fileSize - RUNNING_TAIL_BYTES;
+                    let tailText = readFileSliceUtf8(file, tailOffset, RUNNING_TAIL_BYTES);
+                    const firstNewline = tailText.indexOf('\n');
+                    if (firstNewline >= 0) {
+                        tailText = tailText.slice(firstNewline + 1);
+                    }
+                    tailLines = tailText.split('\n');
+
+                    if (!cached || !cached.title) {
+                        const headText = readFileSliceUtf8(file, 0, RUNNING_HEAD_BYTES);
+                        headLines = headText.split('\n');
+                    }
+                }
+
+                const res = extractRunningSessionFromSlices(
+                    tailLines,
+                    headLines,
+                    convId,
+                    mtimeMs,
+                    nowMs,
+                    recencyMs,
+                    cached ? cached.title : null
+                );
+
+                if (cache) {
+                    cache.set(convId, {
+                        mtimeMs,
+                        size: fileSize,
+                        title: res.isRunning ? res.title : (res.title || (cached ? cached.title : null)),
+                        model: res.model,
+                        isRunning: res.isRunning,
+                        lastActivityMs: res.lastActivityMs,
+                    });
+                }
+
+                if (res.isRunning) {
+                    sessions.push({
+                        conversationId: res.conversationId,
+                        title: res.title,
+                        model: res.model,
+                        lastActivityMs: res.lastActivityMs,
+                    });
                 }
             } catch (_e) {
                 // Skip unreadable conversation transcript
@@ -917,6 +1079,14 @@ function detectRunningSessions(nowMs = Date.now(), brainDir = null, recencyMs = 
         enumerator.close(null);
     } catch (_e) {
         return { count: 0, sessions: [] };
+    }
+
+    if (cache) {
+        for (const key of cache.keys()) {
+            if (!seenIds.has(key)) {
+                cache.delete(key);
+            }
+        }
     }
 
     sessions.sort((a, b) => b.lastActivityMs - a.lastActivityMs);

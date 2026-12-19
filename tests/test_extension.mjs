@@ -33,12 +33,15 @@ function loadPureFunctions(filePath) {
             aggregateTranscripts,
             formatTaskBadgeText,
             isTranscriptRunning,
+            extractFirstTitleFromLines,
+            extractLatestModelFromLines,
+            extractRunningSessionFromSlices,
             extractRunningSessionInfo,
             parseShellMajorVersion: typeof parseShellMajorVersion === 'function' ? parseShellMajorVersion : undefined,
             buildVerticalBoxProps: typeof buildVerticalBoxProps === 'function' ? buildVerticalBoxProps : undefined,
         };
     `;
-    const ctx = vm.createContext({ Date, Math, Number, String, Array, Object, JSON, Boolean, RegExp });
+    const ctx = vm.createContext({ Date, Math, Number, String, Array, Object, JSON, Boolean, RegExp, Map, Set });
     vm.runInContext(pureSrc, ctx);
     return ctx.__exports;
 }
@@ -418,6 +421,59 @@ for (const [label, filePath] of [['gnome-42', ext42Path], ['gnome-45', ext45Path
         null,
         `${label}: extractRunningSessionInfo returns null for idle session`
     );
+
+    // Head+Tail slice optimization & cachedTitle reuse
+    const headOnlyLines = [
+        JSON.stringify({
+            type: 'USER_INPUT',
+            created_at: '2026-12-17T11:00:00Z',
+            content: '<USER_REQUEST>\nLong session title from head\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini 4 Neon (Medium).\n</USER_SETTINGS_CHANGE>',
+        }),
+    ];
+    const tailOnlyLines = [
+        'corrupted-partial-json-fragment-from-seek',
+        JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            created_at: '2026-12-17T11:57:00Z',
+            model: 'gemini-4-hydrogen-high',
+            content: 'working...',
+        }),
+        JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            created_at: recentTs,
+            tool_calls: [{ name: 'run_command' }],
+        }),
+    ];
+
+    assert.equal(fn.extractFirstTitleFromLines(headOnlyLines, 'slice12345'), 'Long session title from head');
+    assert.equal(fn.extractLatestModelFromLines(tailOnlyLines), 'gemini-4-hydrogen-high');
+
+    const slicedRes = fn.extractRunningSessionFromSlices(
+        tailOnlyLines,
+        headOnlyLines,
+        'slice12345',
+        recentMtimeMs,
+        statsNowMs,
+        10 * 60 * 1000,
+        null
+    );
+    assert.equal(slicedRes.isRunning, true, `${label}: sliced active session detected`);
+    assert.equal(slicedRes.title, 'Long session title from head');
+    assert.equal(slicedRes.model, 'gemini-4-hydrogen-high');
+
+    // Reusing cachedTitle skips needing headLines
+    const cachedTitleRes = fn.extractRunningSessionFromSlices(
+        tailOnlyLines,
+        [],
+        'slice12345',
+        recentMtimeMs,
+        statsNowMs,
+        10 * 60 * 1000,
+        'Cached Sticky Title'
+    );
+    assert.equal(cachedTitleRes.isRunning, true);
+    assert.equal(cachedTitleRes.title, 'Cached Sticky Title');
+    assert.equal(cachedTitleRes.model, 'gemini-4-hydrogen-high');
 
     // GNOME 45-47 vs 48-50 St.BoxLayout compatibility helper (gnome-45 variant)
     if (label === 'gnome-45') {
