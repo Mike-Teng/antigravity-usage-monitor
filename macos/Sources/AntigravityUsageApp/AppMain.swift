@@ -118,7 +118,7 @@ private enum MenuBarStatusIcon {
             let textSize = attrStr.size()
             let drawOrigin = NSPoint(
                 x: bgRect.midX - textSize.width / 2.0,
-                y: bgRect.midY - textSize.height / 2.0 - 0.3
+                y: bgRect.midY - font.capHeight / 2.0 + font.descender
             )
             attrStr.draw(at: drawOrigin)
             return true

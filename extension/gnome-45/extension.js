@@ -1255,10 +1255,17 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
             panelBox.add_child(this._dotLabel);
         }
 
-        this._panelTaskBadge = new St.Label({
+        this._panelTaskBadgeLabel = new St.Label({
             text: '',
-            style_class: 'agy-panel-task-badge agy-task-badge-ok',
+            style_class: 'agy-panel-task-badge-label',
+            x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._panelTaskBadge = new St.Bin({
+            style_class: 'agy-panel-task-badge agy-task-badge-ok',
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            child: this._panelTaskBadgeLabel,
             visible: false,
         });
         panelBox.add_child(this._panelTaskBadge);
@@ -1735,13 +1742,15 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
         if (this._dotLabel) {
             this._dotLabel.visible = !showBadge;
         }
-        if (this._panelTaskBadge) {
-            this._panelTaskBadge.text = badgeText;
+        if (this._panelTaskBadgeLabel) {
+            this._panelTaskBadgeLabel.text = badgeText;
             if (badgeText.length > 1) {
-                this._panelTaskBadge.add_style_class_name('agy-panel-task-badge-compact');
+                this._panelTaskBadgeLabel.add_style_class_name('agy-panel-task-badge-compact');
             } else {
-                this._panelTaskBadge.remove_style_class_name('agy-panel-task-badge-compact');
+                this._panelTaskBadgeLabel.remove_style_class_name('agy-panel-task-badge-compact');
             }
+        }
+        if (this._panelTaskBadge) {
             this._panelTaskBadge.visible = showBadge;
         }
     }

@@ -356,12 +356,17 @@
     height: 16px;
     border-radius: 4px;
     background-color: #16243d;
+    border: 1.5px solid #34d399;
+    padding: 0;
+}
+
+.agy-panel-task-badge-label {
     color: #f8fafc;
     font-family: monospace;
     font-size: 10px;
     font-weight: 800;
     text-align: center;
-    border: 1.5px solid #34d399;
+    padding-top: 1px;
 }
 
 .agy-panel-task-badge-compact {
