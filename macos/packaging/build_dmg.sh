@@ -3,7 +3,7 @@ set -euo pipefail
 
 MACOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT_DIR="$(cd "${MACOS_DIR}/.." && pwd)"
-RAW_VERSION="${1:-2.2.1}"
+RAW_VERSION="${1:-2.3.0}"
 VERSION="${RAW_VERSION#v}"
 
 APP_NAME="AntigravityUsage"

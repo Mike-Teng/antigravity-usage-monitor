@@ -1131,11 +1131,11 @@ function detectRunningSessions(
 
 const AntigravityUsageIndicator = GObject.registerClass(
 class AntigravityUsageIndicator extends PanelMenu.Button {
-    _init(extensionPath, extensionVersion = '2.2.1') {
+    _init(extensionPath, extensionVersion = '2.3.0') {
         super._init(0.5, 'Antigravity Usage Monitor', true);
 
         this._extensionPath = extensionPath;
-        this._extensionVersion = extensionVersion || '2.2.1';
+        this._extensionVersion = extensionVersion || '2.3.0';
 
         const config = loadConfig();
         this._onlyGemini = typeof config.only_gemini === 'boolean' ? config.only_gemini : true;
@@ -2284,7 +2284,7 @@ function init() {
 
 function enable() {
     const ext = ExtensionUtils.getCurrentExtension();
-    const version = (ext.metadata && ext.metadata['version-name']) || '2.2.1';
+    const version = (ext.metadata && ext.metadata['version-name']) || '2.3.0';
     _indicator = new AntigravityUsageIndicator(ext.path, version);
     Main.panel.addToStatusArea('antigravity-usage-indicator', _indicator, 1, 'right');
 }

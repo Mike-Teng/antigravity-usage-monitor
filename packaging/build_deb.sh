@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RAW_VERSION="${1:-2.2.1}"
+RAW_VERSION="${1:-2.3.0}"
 VERSION="${RAW_VERSION#v}"
 
 PKG_NAME="ubuntu-antigravity-usage"

@@ -276,7 +276,7 @@ final class UsageViewModel: ObservableObject {
 
         isCheckingUpdates = true
         UserDefaults.standard.set(nowTs, forKey: Self.lastUpdateCheckKey)
-        let currentVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.2.1"
+        let currentVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.3.0"
 
         Task.detached(priority: .background) {
             let update = await UpdateChecker.fetchLatestRelease(currentVersion: currentVersion)

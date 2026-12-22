@@ -1159,11 +1159,11 @@ function createVerticalBoxLayout(props = {}) {
 
 const AntigravityUsageIndicator = GObject.registerClass(
 class AntigravityUsageIndicator extends PanelMenu.Button {
-    _init(extensionPath, extensionVersion = '2.2.1') {
+    _init(extensionPath, extensionVersion = '2.3.0') {
         super._init(0.5, 'Antigravity Usage Monitor', true);
 
         this._extensionPath = extensionPath;
-        this._extensionVersion = extensionVersion || '2.2.1';
+        this._extensionVersion = extensionVersion || '2.3.0';
 
         const config = loadConfig();
         this._onlyGemini = typeof config.only_gemini === 'boolean' ? config.only_gemini : true;
@@ -2294,7 +2294,7 @@ class AntigravityUsageIndicator extends PanelMenu.Button {
 
 export default class AntigravityUsageExtension extends Extension {
     enable() {
-        const version = (this.metadata && this.metadata['version-name']) || '2.2.1';
+        const version = (this.metadata && this.metadata['version-name']) || '2.3.0';
         this._indicator = new AntigravityUsageIndicator(this.path, version);
         Main.panel.addToStatusArea(this.uuid, this._indicator, 1, 'right');
     }

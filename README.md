@@ -26,6 +26,7 @@ A lightweight, native quota monitor for **macOS 13+** (SwiftUI Menu Bar app) and
 ## Features
 
 - **Menu Bar / Top Bar Indicator**: Live `5h% · Weekly%` quotas with a color-coded status dot on macOS 13+ and Ubuntu 22.04 / 24.04 / 26.04 (GNOME 42–50, Wayland & X11).
+- **Live Running Tasks Counter**: Automatically switches the menu bar / top bar icon to a centered task-count badge (`1`–`9`, `9+`) whenever Antigravity sessions are actively running (reverting to the original icon when idle), and lists each active turn's latest prompt & model inside the card via lightweight O(1) head/tail transcript caching.
 - **Dark Usage Card**: Click (macOS) or hover (Ubuntu) to view color-coded bars, reset countdowns, model group tooltips, and a `Gemini` / `All` toggle.
 - **Local Token Analytics**: One-click stats view showing per-model burn rates (`In / Out / Cache`) and top token-consuming conversations (`1h / 5h / 24h / 7d`).
 - **Resilient & Proactive**: Offline stale-cache retention, low-quota (`≤20%`) native alerts, and daily in-card GitHub Releases update checks.
@@ -45,7 +46,7 @@ agy usage --json
 
 ### Option 1: Install `.dmg` (Recommended)
 
-1. Download **`AntigravityUsage_2.2.1_macos.dmg`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page.
+1. Download **`AntigravityUsage_2.3.0_macos.dmg`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page.
 2. Open the `.dmg` and drag **`AntigravityUsage.app`** into **Applications**.
 3. Launch **AntigravityUsage** from **Applications** or Spotlight — it appears in the top-right menu bar with no Dock icon.
 4. Click the menu bar item to view remaining quotas, toggle between **`Gemini`** and **`All`**, or enable **Launch at Login**.
@@ -80,9 +81,9 @@ swift run AntigravityUsageApp --demo
 # Run single-shot CLI diagnostic check
 swift run AntigravityUsageApp --check
 
-# Build AntigravityUsage.app & dist/AntigravityUsage_2.2.1_macos.dmg (from repo root)
+# Build AntigravityUsage.app & dist/AntigravityUsage_2.3.0_macos.dmg (from repo root)
 cd ..
-./macos/packaging/build_dmg.sh 2.2.1
+./macos/packaging/build_dmg.sh 2.3.0
 ```
 
 </details>
@@ -91,10 +92,10 @@ cd ..
 
 ### Option 1: Install `.deb` Package (Recommended)
 
-Download **`ubuntu-antigravity-usage_2.2.1_all.deb`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page, then install:
+Download **`ubuntu-antigravity-usage_2.3.0_all.deb`** from the [GitHub Releases](https://github.com/Mike-Teng/antigravity-usage-monitor/releases) page, then install:
 
 ```bash
-sudo apt install ./ubuntu-antigravity-usage_2.2.1_all.deb
+sudo apt install ./ubuntu-antigravity-usage_2.3.0_all.deb
 ```
 
 On **Wayland**, log out and log back in once so GNOME Shell discovers the newly installed extension, then enable it:
@@ -145,8 +146,8 @@ Uninstall source install:
 # Run syntax & parser tests for both GNOME 42-44 and GNOME 45-50
 node tests/test_extension.mjs
 
-# Build dist/ubuntu-antigravity-usage_2.2.1_all.deb
-./packaging/build_deb.sh 2.2.1
+# Build dist/ubuntu-antigravity-usage_2.3.0_all.deb
+./packaging/build_deb.sh 2.3.0
 ```
 
 </details>
