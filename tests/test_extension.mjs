@@ -34,6 +34,7 @@ function loadPureFunctions(filePath) {
             formatTaskBadgeText,
             isTranscriptRunning,
             extractFirstTitleFromLines,
+            extractLatestTitleFromLines,
             extractLatestModelFromLines,
             extractRunningSessionFromSlices,
             extractRunningSessionInfo,
@@ -474,6 +475,44 @@ for (const [label, filePath] of [['gnome-42', ext42Path], ['gnome-45', ext45Path
     assert.equal(cachedTitleRes.isRunning, true);
     assert.equal(cachedTitleRes.title, 'Cached Sticky Title');
     assert.equal(cachedTitleRes.model, 'gemini-4-hydrogen-high');
+
+    // Latest USER_INPUT in tail overrides older cachedTitle (shows current turn task)
+    const multiTurnTailLines = [
+        JSON.stringify({
+            type: 'USER_INPUT',
+            created_at: '2026-12-17T11:50:00Z',
+            content: '<USER_REQUEST>\nOlder topic\n</USER_REQUEST>',
+        }),
+        JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            created_at: '2026-12-17T11:52:00Z',
+            content: 'Done with older topic',
+        }),
+        JSON.stringify({
+            type: 'USER_INPUT',
+            created_at: '2026-12-17T11:57:00Z',
+            content: '<USER_REQUEST>\nCurrent turn task\n</USER_REQUEST>',
+        }),
+        JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            created_at: recentTs,
+            model: 'gemini-4-neon-medium',
+            tool_calls: [{ name: 'run_command' }],
+        }),
+    ];
+    assert.equal(fn.extractLatestTitleFromLines(multiTurnTailLines, 'slice12345'), 'Current turn task');
+    const latestTurnRes = fn.extractRunningSessionFromSlices(
+        multiTurnTailLines,
+        headOnlyLines,
+        'slice12345',
+        recentMtimeMs,
+        statsNowMs,
+        10 * 60 * 1000,
+        'Older topic'
+    );
+    assert.equal(latestTurnRes.isRunning, true);
+    assert.equal(latestTurnRes.title, 'Current turn task', `${label}: latest USER_INPUT overrides cachedTitle`);
+    assert.equal(latestTurnRes.model, 'gemini-4-neon-medium');
 
     // GNOME 45-47 vs 48-50 St.BoxLayout compatibility helper (gnome-45 variant)
     if (label === 'gnome-45') {

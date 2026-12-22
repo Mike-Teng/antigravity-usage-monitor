@@ -876,6 +876,42 @@ function extractLatestModelFromLines(lines) {
     return 'Default';
 }
 
+function extractLatestTitleFromLines(lines, conversationId) {
+    if (!Array.isArray(lines)) {
+        return null;
+    }
+    const fallbackPrefix = String(conversationId || '').slice(0, 8);
+    for (let i = lines.length - 1; i >= 0; i--) {
+        const rawLine = lines[i];
+        if (typeof rawLine !== 'string') {
+            continue;
+        }
+        const trimmed = rawLine.trim();
+        if (!trimmed) {
+            continue;
+        }
+        let entry;
+        try {
+            entry = JSON.parse(trimmed);
+        } catch (_e) {
+            continue;
+        }
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.type !== 'USER_INPUT') {
+            continue;
+        }
+        const text = typeof entry.content === 'string'
+            ? entry.content
+            : (typeof entry.text === 'string' ? entry.text : '');
+        if (text) {
+            const candidate = extractConversationTitle(text, conversationId);
+            if (candidate && candidate !== fallbackPrefix && candidate !== 'unknown') {
+                return candidate;
+            }
+        }
+    }
+    return null;
+}
+
 function extractRunningSessionFromSlices(
     tailLines,
     headLines,
@@ -885,9 +921,9 @@ function extractRunningSessionFromSlices(
     recencyMs = RUNNING_RECENCY_MS,
     cachedTitle = null
 ) {
-    const resolvedTitle = cachedTitle
-        || extractFirstTitleFromLines(headLines, conversationId)
-        || extractFirstTitleFromLines(tailLines, conversationId);
+    const resolvedTitle = extractLatestTitleFromLines(tailLines, conversationId)
+        || cachedTitle
+        || extractFirstTitleFromLines(headLines, conversationId);
 
     if (!isTranscriptRunning(tailLines, mtimeMs, nowMs, recencyMs)) {
         return {
@@ -1042,7 +1078,7 @@ function detectRunningSessions(
                     }
                     tailLines = tailText.split('\n');
 
-                    if (!cached || !cached.title) {
+                    if ((!cached || !cached.title) && !extractLatestTitleFromLines(tailLines, convId)) {
                         const headText = readFileSliceUtf8(file, 0, RUNNING_HEAD_BYTES);
                         headLines = headText.split('\n');
                     }

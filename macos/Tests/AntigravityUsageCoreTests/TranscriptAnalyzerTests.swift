@@ -286,5 +286,17 @@ final class TranscriptAnalyzerTests: XCTestCase {
 
         let afterIdle = TranscriptAnalyzer.detectRunningSessions(brainDir: tempRoot, now: now, useCache: true)
         XCTAssertEqual(afterIdle.count, 0)
+
+        // New USER_INPUT in the same conversation updates the running task title immediately (overrides cached older title)
+        lines.append(#"{"type":"USER_INPUT","created_at":"2026-12-17T11:59:50Z","content":"<USER_REQUEST>\nCurrent turn task\n</USER_REQUEST>"}"#)
+        lines.append(#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-17T11:59:55Z","model":"gemini-4-neon-medium","tool_calls":[{"name":"run_command"}]}"#)
+        let mtime3 = now.addingTimeInterval(-2)
+        try lines.joined(separator: "\n").write(to: fileURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.modificationDate: mtime3], ofItemAtPath: fileURL.path)
+
+        let afterNewTurn = TranscriptAnalyzer.detectRunningSessions(brainDir: tempRoot, now: now, useCache: true)
+        XCTAssertEqual(afterNewTurn.count, 1)
+        XCTAssertEqual(afterNewTurn.sessions[0].title, "Current turn task")
+        XCTAssertEqual(afterNewTurn.sessions[0].model, "gemini-4-neon-medium")
     }
 }

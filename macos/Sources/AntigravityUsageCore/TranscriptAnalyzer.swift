@@ -768,6 +768,28 @@ public enum TranscriptAnalyzer {
         return "Default"
     }
 
+    public static func extractLatestTitleFromLines(_ lines: [String], conversationId: String) -> String? {
+        let fallbackPrefix = String(conversationId.prefix(8))
+        for rawLine in lines.reversed() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let lineData = trimmed.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: lineData),
+                  let entry = obj as? [String: Any],
+                  (entry["type"] as? String) == "USER_INPUT" else {
+                continue
+            }
+            let text = (entry["content"] as? String) ?? (entry["text"] as? String) ?? ""
+            if !text.isEmpty {
+                let candidate = extractConversationTitle(text, fallbackId: conversationId)
+                if candidate != fallbackPrefix && candidate != "unknown" {
+                    return candidate
+                }
+            }
+        }
+        return nil
+    }
+
     public static func extractRunningSessionFromSlices(
         tailLines: [String],
         headLines: [String],
@@ -777,9 +799,9 @@ public enum TranscriptAnalyzer {
         recencySeconds: TimeInterval = runningRecencySeconds,
         cachedTitle: String? = nil
     ) -> (isRunning: Bool, title: String?, model: String, lastActivity: Date, info: RunningSessionInfo?) {
-        let resolvedTitle = cachedTitle
+        let resolvedTitle = extractLatestTitleFromLines(tailLines, conversationId: conversationId)
+            ?? cachedTitle
             ?? extractFirstTitleFromLines(headLines, conversationId: conversationId)
-            ?? extractFirstTitleFromLines(tailLines, conversationId: conversationId)
 
         guard isTranscriptRunning(tailLines, mtime: mtime, now: now, recencySeconds: recencySeconds) else {
             return (false, resolvedTitle, "Default", mtime ?? now, nil)
@@ -929,7 +951,7 @@ public enum TranscriptAnalyzer {
                 }
                 tailLines = tailText.components(separatedBy: .newlines)
 
-                if cached?.title == nil {
+                if cached?.title == nil && extractLatestTitleFromLines(tailLines, conversationId: convId) == nil {
                     let headText = readFileSliceUTF8(url: transcriptURL, offset: 0, maxLength: runningHeadBytes) ?? ""
                     headLines = headText.components(separatedBy: .newlines)
                 } else {
