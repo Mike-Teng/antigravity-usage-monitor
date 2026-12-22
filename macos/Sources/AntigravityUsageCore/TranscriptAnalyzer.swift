@@ -170,7 +170,48 @@ public struct ParsedConversation: Equatable, Sendable {
     }
 }
 
+public struct RunningSessionInfo: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let conversationId: String
+    public let title: String
+    public let model: String
+    public let lastActivity: Date
+
+    public init(
+        conversationId: String,
+        title: String,
+        model: String,
+        lastActivity: Date
+    ) {
+        self.id = conversationId
+        self.conversationId = conversationId
+        self.title = title
+        self.model = model
+        self.lastActivity = lastActivity
+    }
+}
+
+public struct RunningSessionsSnapshot: Equatable, Sendable {
+    public let sessions: [RunningSessionInfo]
+    public let count: Int
+    public let scannedAt: Date
+
+    public init(
+        sessions: [RunningSessionInfo],
+        scannedAt: Date = Date()
+    ) {
+        self.sessions = sessions
+        self.count = sessions.count
+        self.scannedAt = scannedAt
+    }
+}
+
 public enum TranscriptAnalyzer {
+    public static let runningRecencySeconds: TimeInterval = 10 * 60
+    public static let runningHeadBytes: Int = 16 * 1024
+    public static let runningTailBytes: Int = 128 * 1024
+    private static let waitingToolNames: Set<String> = ["ask_question", "swarm_wait"]
+    private static let runningCache = RunningSessionCache()
     private static let modelChangeRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"The user changed setting [`'"]?Model Selection[`'"]? from .+? to (.+?)(?:\.(?=\s|<|$)|(?=\n|$))"#
     )
@@ -584,6 +625,407 @@ public enum TranscriptAnalyzer {
         )
     }
 
+    public static func formatTaskBadgeText(_ count: Int) -> String {
+        guard count > 0 else { return "" }
+        return count > 9 ? "9+" : "\(count)"
+    }
+
+    private static func findLastTranscriptEntry(_ lines: [String]) -> [String: Any]? {
+        for rawLine in lines.reversed() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, let lineData = trimmed.data(using: .utf8) else {
+                continue
+            }
+            if let obj = try? JSONSerialization.jsonObject(with: lineData),
+               let entry = obj as? [String: Any] {
+                return entry
+            }
+        }
+        return nil
+    }
+
+    public static func isTranscriptRunning(
+        _ lines: [String],
+        mtime: Date?,
+        now: Date = Date(),
+        recencySeconds: TimeInterval = runningRecencySeconds
+    ) -> Bool {
+        let safeRecency = recencySeconds > 0 ? recencySeconds : runningRecencySeconds
+        if let mtime, now.timeIntervalSince(mtime) > safeRecency {
+            return false
+        }
+
+        guard let lastEntry = findLastTranscriptEntry(lines) else {
+            return false
+        }
+
+        let isoWithFractional = ISO8601DateFormatter()
+        isoWithFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoStandard = ISO8601DateFormatter()
+        isoStandard.formatOptions = [.withInternetDateTime]
+
+        var entryDate: Date?
+        if let rawTs = lastEntry["created_at"] as? String {
+            entryDate = isoWithFractional.date(from: rawTs) ?? isoStandard.date(from: rawTs)
+        }
+
+        let effectiveDate: Date?
+        switch (entryDate, mtime) {
+        case let (e?, m?): effectiveDate = max(e, m)
+        case let (e?, nil): effectiveDate = e
+        case let (nil, m?): effectiveDate = m
+        case (nil, nil): effectiveDate = nil
+        }
+
+        guard let effective = effectiveDate, now.timeIntervalSince(effective) <= safeRecency else {
+            return false
+        }
+
+        if let status = (lastEntry["status"] as? String)?.uppercased(),
+           status == "RUNNING" || status == "IN_PROGRESS" || status == "PENDING" {
+            return true
+        }
+
+        guard let type = lastEntry["type"] as? String else {
+            return false
+        }
+
+        if type == "USER_INPUT" || type == "GENERIC" {
+            return true
+        }
+
+        if type == "SYSTEM_MESSAGE" {
+            let sysText = (lastEntry["content"] as? String) ?? (lastEntry["text"] as? String) ?? ""
+            return !sysText.lowercased().contains("have been stopped due to server restart")
+        }
+
+        if type == "PLANNER_RESPONSE" {
+            if let toolCalls = lastEntry["tool_calls"] as? [[String: Any]], !toolCalls.isEmpty {
+                let allWaiting = toolCalls.allSatisfy { tc in
+                    guard let name = tc["name"] as? String else { return false }
+                    return waitingToolNames.contains(name)
+                }
+                return !allWaiting
+            }
+            return false
+        }
+
+        return false
+    }
+
+    public static func clearRunningSessionCache() {
+        runningCache.clear()
+    }
+
+    public static func extractFirstTitleFromLines(_ lines: [String], conversationId: String) -> String? {
+        let fallbackPrefix = String(conversationId.prefix(8))
+        for rawLine in lines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let lineData = trimmed.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: lineData),
+                  let entry = obj as? [String: Any],
+                  (entry["type"] as? String) == "USER_INPUT" else {
+                continue
+            }
+            let text = (entry["content"] as? String) ?? (entry["text"] as? String) ?? ""
+            if !text.isEmpty {
+                let candidate = extractConversationTitle(text, fallbackId: conversationId)
+                if candidate != fallbackPrefix && candidate != "unknown" {
+                    return candidate
+                }
+            }
+        }
+        return nil
+    }
+
+    public static func extractLatestModelFromLines(_ lines: [String]) -> String {
+        for rawLine in lines.reversed() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let lineData = trimmed.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: lineData),
+                  let entry = obj as? [String: Any],
+                  let type = entry["type"] as? String else {
+                continue
+            }
+            if type == "PLANNER_RESPONSE" {
+                if let explicit = (entry["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !explicit.isEmpty {
+                    return explicit
+                }
+            } else if type == "USER_INPUT" {
+                let text = (entry["content"] as? String) ?? (entry["text"] as? String) ?? ""
+                if let switched = extractModelFromUserInput(text) {
+                    return switched
+                }
+                if let explicit = (entry["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !explicit.isEmpty {
+                    return explicit
+                }
+            }
+        }
+        return "Default"
+    }
+
+    public static func extractLatestTitleFromLines(_ lines: [String], conversationId: String) -> String? {
+        let fallbackPrefix = String(conversationId.prefix(8))
+        for rawLine in lines.reversed() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let lineData = trimmed.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: lineData),
+                  let entry = obj as? [String: Any],
+                  (entry["type"] as? String) == "USER_INPUT" else {
+                continue
+            }
+            let text = (entry["content"] as? String) ?? (entry["text"] as? String) ?? ""
+            if !text.isEmpty {
+                let candidate = extractConversationTitle(text, fallbackId: conversationId)
+                if candidate != fallbackPrefix && candidate != "unknown" {
+                    return candidate
+                }
+            }
+        }
+        return nil
+    }
+
+    public static func extractRunningSessionFromSlices(
+        tailLines: [String],
+        headLines: [String],
+        conversationId: String,
+        mtime: Date?,
+        now: Date = Date(),
+        recencySeconds: TimeInterval = runningRecencySeconds,
+        cachedTitle: String? = nil
+    ) -> (isRunning: Bool, title: String?, model: String, lastActivity: Date, info: RunningSessionInfo?) {
+        let resolvedTitle = extractLatestTitleFromLines(tailLines, conversationId: conversationId)
+            ?? cachedTitle
+            ?? extractFirstTitleFromLines(headLines, conversationId: conversationId)
+
+        guard isTranscriptRunning(tailLines, mtime: mtime, now: now, recencySeconds: recencySeconds) else {
+            return (false, resolvedTitle, "Default", mtime ?? now, nil)
+        }
+
+        let isoWithFractional = ISO8601DateFormatter()
+        isoWithFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoStandard = ISO8601DateFormatter()
+        isoStandard.formatOptions = [.withInternetDateTime]
+
+        var lastActivity = mtime ?? now
+        if let lastEntry = findLastTranscriptEntry(tailLines),
+           let rawTs = lastEntry["created_at"] as? String,
+           let ts = isoWithFractional.date(from: rawTs) ?? isoStandard.date(from: rawTs),
+           ts > lastActivity {
+            lastActivity = ts
+        }
+
+        var model = extractLatestModelFromLines(tailLines)
+        if model == "Default" && !headLines.isEmpty {
+            model = extractLatestModelFromLines(headLines)
+        }
+
+        let fallbackPrefix = String(conversationId.prefix(8))
+        let finalTitle = resolvedTitle ?? (fallbackPrefix.isEmpty ? "unknown" : fallbackPrefix)
+        let info = RunningSessionInfo(
+            conversationId: conversationId,
+            title: finalTitle,
+            model: model,
+            lastActivity: lastActivity
+        )
+        return (true, finalTitle, model, lastActivity, info)
+    }
+
+    public static func extractRunningSessionInfo(
+        _ lines: [String],
+        conversationId: String,
+        mtime: Date?,
+        now: Date = Date(),
+        recencySeconds: TimeInterval = runningRecencySeconds
+    ) -> RunningSessionInfo? {
+        extractRunningSessionFromSlices(
+            tailLines: lines,
+            headLines: lines,
+            conversationId: conversationId,
+            mtime: mtime,
+            now: now,
+            recencySeconds: recencySeconds,
+            cachedTitle: nil
+        ).info
+    }
+
+    private static func readFileSliceUTF8(url: URL, offset: UInt64, maxLength: Int) -> String? {
+        guard maxLength > 0, let handle = try? FileHandle(forReadingFrom: url) else {
+            return nil
+        }
+        defer { try? handle.close() }
+        do {
+            if offset > 0 {
+                try handle.seek(toOffset: offset)
+            }
+            guard let data = try handle.read(upToCount: maxLength), !data.isEmpty else {
+                return ""
+            }
+            return String(decoding: data, as: UTF8.self)
+        } catch {
+            return nil
+        }
+    }
+
+    public static func detectRunningSessions(
+        brainDir: URL? = nil,
+        now: Date = Date(),
+        recencySeconds: TimeInterval = runningRecencySeconds,
+        useCache: Bool = true
+    ) -> RunningSessionsSnapshot {
+        let fm = FileManager.default
+        let rootURL = brainDir ?? fm.homeDirectoryForCurrentUser
+            .appendingPathComponent(".gemini", isDirectory: true)
+            .appendingPathComponent("antigravity", isDirectory: true)
+            .appendingPathComponent("brain", isDirectory: true)
+
+        guard let entries = try? fm.contentsOfDirectory(
+            at: rootURL,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            if useCache { runningCache.clear() }
+            return RunningSessionsSnapshot(sessions: [], scannedAt: now)
+        }
+
+        let safeRecency = recencySeconds > 0 ? recencySeconds : runningRecencySeconds
+        let cutoff = now.addingTimeInterval(-safeRecency)
+        var seenIds = Set<String>()
+        var sessions: [RunningSessionInfo] = []
+
+        for dirURL in entries {
+            let isDir = (try? dirURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            guard isDir else { continue }
+
+            let convId = dirURL.lastPathComponent
+            let transcriptURL = dirURL
+                .appendingPathComponent(".system_generated", isDirectory: true)
+                .appendingPathComponent("logs", isDirectory: true)
+                .appendingPathComponent("transcript.jsonl", isDirectory: false)
+
+            guard fm.fileExists(atPath: transcriptURL.path) else { continue }
+            let values = try? transcriptURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let mtime = values?.contentModificationDate
+            if let mtime, mtime < cutoff {
+                continue
+            }
+            let fileSize = values?.fileSize ?? 0
+            seenIds.insert(convId)
+
+            let cached = useCache ? runningCache.get(convId) : nil
+            if let cached, let mtime, cached.mtime == mtime, cached.size == fileSize {
+                if cached.isRunning && now.timeIntervalSince(cached.lastActivity) <= safeRecency {
+                    let fallback = String(convId.prefix(8))
+                    sessions.append(
+                        RunningSessionInfo(
+                            conversationId: convId,
+                            title: cached.title ?? (fallback.isEmpty ? "unknown" : fallback),
+                            model: cached.model,
+                            lastActivity: cached.lastActivity
+                        )
+                    )
+                }
+                continue
+            }
+
+            let tailLines: [String]
+            let headLines: [String]
+            if fileSize <= runningTailBytes {
+                guard let fullText = readFileSliceUTF8(url: transcriptURL, offset: 0, maxLength: max(1, fileSize)) else {
+                    continue
+                }
+                tailLines = fullText.components(separatedBy: .newlines)
+                headLines = tailLines
+            } else {
+                let tailOffset = UInt64(max(0, fileSize - runningTailBytes))
+                guard var tailText = readFileSliceUTF8(url: transcriptURL, offset: tailOffset, maxLength: runningTailBytes) else {
+                    continue
+                }
+                if let firstNewline = tailText.firstIndex(of: "\n") {
+                    tailText = String(tailText[tailText.index(after: firstNewline)...])
+                }
+                tailLines = tailText.components(separatedBy: .newlines)
+
+                if cached?.title == nil && extractLatestTitleFromLines(tailLines, conversationId: convId) == nil {
+                    let headText = readFileSliceUTF8(url: transcriptURL, offset: 0, maxLength: runningHeadBytes) ?? ""
+                    headLines = headText.components(separatedBy: .newlines)
+                } else {
+                    headLines = []
+                }
+            }
+
+            let res = extractRunningSessionFromSlices(
+                tailLines: tailLines,
+                headLines: headLines,
+                conversationId: convId,
+                mtime: mtime,
+                now: now,
+                recencySeconds: safeRecency,
+                cachedTitle: cached?.title
+            )
+
+            if useCache, let mtime {
+                runningCache.set(
+                    convId,
+                    entry: RunningCacheEntry(
+                        mtime: mtime,
+                        size: fileSize,
+                        title: res.title ?? cached?.title,
+                        model: res.model,
+                        isRunning: res.isRunning,
+                        lastActivity: res.lastActivity
+                    )
+                )
+            }
+
+            if let info = res.info {
+                sessions.append(info)
+            }
+        }
+
+        if useCache {
+            runningCache.prune(keeping: seenIds)
+        }
+
+        sessions.sort { $0.lastActivity > $1.lastActivity }
+        return RunningSessionsSnapshot(sessions: sessions, scannedAt: now)
+    }
+
+    public static func buildDemoRunningSessions(
+        count: Int,
+        now: Date = Date()
+    ) -> RunningSessionsSnapshot {
+        guard count > 0 else {
+            return RunningSessionsSnapshot(sessions: [], scannedAt: now)
+        }
+        let samples: [(String, String, String)] = [
+            ("demo-run-1", "Refactor auth token cache", "gemini-4-neon-high"),
+            ("demo-run-2", "Fix macOS CI workflow", "gemini-4-hydrogen-high"),
+            ("demo-run-3", "Update README demo assets", "gemini-4-neon-medium"),
+            ("demo-run-4", "Audit extension permissions", "claude-sonnet-4.5")
+        ]
+        var list: [RunningSessionInfo] = []
+        for idx in 0..<count {
+            let template = samples[idx % samples.count]
+            let id = idx < samples.count ? template.0 : "demo-run-\(idx + 1)"
+            let title = idx < samples.count ? template.1 : "Background task #\(idx + 1)"
+            list.append(
+                RunningSessionInfo(
+                    conversationId: id,
+                    title: title,
+                    model: template.2,
+                    lastActivity: now.addingTimeInterval(Double(-idx * 15))
+                )
+            )
+        }
+        return RunningSessionsSnapshot(sessions: list, scannedAt: now)
+    }
+
     private static func safeInt(_ value: Any?) -> Int {
         guard let value else { return 0 }
         if let n = value as? NSNumber {
@@ -598,5 +1040,43 @@ public enum TranscriptAnalyzer {
             return Int(d.rounded())
         }
         return 0
+    }
+}
+
+private struct RunningCacheEntry: Sendable {
+    let mtime: Date
+    let size: Int
+    let title: String?
+    let model: String
+    let isRunning: Bool
+    let lastActivity: Date
+}
+
+private final class RunningSessionCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: RunningCacheEntry] = [:]
+
+    func get(_ id: String) -> RunningCacheEntry? {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[id]
+    }
+
+    func set(_ id: String, entry: RunningCacheEntry) {
+        lock.lock()
+        entries[id] = entry
+        lock.unlock()
+    }
+
+    func prune(keeping validIds: Set<String>) {
+        lock.lock()
+        entries = entries.filter { validIds.contains($0.key) }
+        lock.unlock()
+    }
+
+    func clear() {
+        lock.lock()
+        entries.removeAll()
+        lock.unlock()
     }
 }

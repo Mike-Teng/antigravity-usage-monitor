@@ -34,9 +34,12 @@ final class UsageViewModel: ObservableObject {
     }
     @Published private(set) var analytics: TranscriptAnalytics? = nil
     @Published private(set) var isLoadingAnalytics: Bool = false
+    @Published private(set) var runningSessions: RunningSessionsSnapshot = RunningSessionsSnapshot(sessions: [])
+    @Published private(set) var isLoadingRunningSessions: Bool = false
     @Published private(set) var now: Date = Date()
 
     let isDemo: Bool
+    let demoRunningTasks: Int
     let agyPath: String?
     let intervalSeconds: TimeInterval
 
@@ -50,16 +53,19 @@ final class UsageViewModel: ObservableObject {
     private var alertTracker = QuotaAlertTracker()
     private var isCheckingUpdates: Bool = false
     private var refreshTimer: AnyCancellable?
+    private var runningTimer: AnyCancellable?
     private var countdownTimer: AnyCancellable?
 
     init(
         intervalSeconds: TimeInterval = 60,
         isDemo: Bool = false,
+        demoRunningTasks: Int = 0,
         agyPath: String? = nil,
         onlyGeminiOverride: Bool? = nil
     ) {
         self.intervalSeconds = max(15, intervalSeconds)
         self.isDemo = isDemo
+        self.demoRunningTasks = max(0, demoRunningTasks)
         self.agyPath = agyPath
 
         if let override = onlyGeminiOverride {
@@ -89,7 +95,12 @@ final class UsageViewModel: ObservableObject {
 
         startTimers()
         refresh()
+        refreshRunningSessions()
         checkForUpdatesIfNeeded()
+    }
+
+    var runningTaskCount: Int {
+        runningSessions.count
     }
 
     var visibleGroups: [ModelGroupUsage] {
@@ -189,6 +200,24 @@ final class UsageViewModel: ObservableObject {
         }
     }
 
+    func refreshRunningSessions() {
+        guard !isLoadingRunningSessions else { return }
+        isLoadingRunningSessions = true
+        let demo = isDemo
+        let demoCount = demoRunningTasks
+
+        Task.detached(priority: .utility) {
+            let result = demo
+                ? TranscriptAnalyzer.buildDemoRunningSessions(count: demoCount)
+                : TranscriptAnalyzer.detectRunningSessions()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.runningSessions = result
+                self.isLoadingRunningSessions = false
+            }
+        }
+    }
+
     func refresh() {
         guard !isLoading else { return }
         isLoading = true
@@ -207,6 +236,7 @@ final class UsageViewModel: ObservableObject {
                 self.isLoading = false
             }
         }
+        refreshRunningSessions()
         if showStats {
             refreshAnalytics()
         }
@@ -246,7 +276,7 @@ final class UsageViewModel: ObservableObject {
 
         isCheckingUpdates = true
         UserDefaults.standard.set(nowTs, forKey: Self.lastUpdateCheckKey)
-        let currentVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.2.1"
+        let currentVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.3.0"
 
         Task.detached(priority: .background) {
             let update = await UpdateChecker.fetchLatestRelease(currentVersion: currentVersion)
@@ -313,6 +343,12 @@ final class UsageViewModel: ObservableObject {
             .sink { [weak self] _ in
                 self?.refresh()
                 self?.checkForUpdatesIfNeeded()
+            }
+
+        runningTimer = Timer.publish(every: 8, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in
+                self?.refreshRunningSessions()
             }
 
         countdownTimer = Timer.publish(every: 30, on: .main, in: .common)

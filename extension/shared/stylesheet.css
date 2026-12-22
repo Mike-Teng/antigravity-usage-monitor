@@ -349,3 +349,77 @@
     font-size: 9.5px;
     color: #6b7688;
 }
+
+/* Dynamic running task count badge & active sessions strip */
+.agy-panel-task-badge {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    background-color: #16243d;
+    border: 1.5px solid #34d399;
+    padding: 0;
+}
+
+.agy-panel-task-badge-label {
+    color: #f8fafc;
+    font-family: monospace;
+    font-size: 10px;
+    font-weight: 800;
+    text-align: center;
+    padding-top: 1px;
+}
+
+.agy-panel-task-badge-compact {
+    font-size: 8.5px;
+}
+
+.agy-task-badge-ok {
+    border-color: #34d399;
+}
+
+.agy-task-badge-warn {
+    border-color: #fbbf24;
+}
+
+.agy-task-badge-crit {
+    border-color: #f87171;
+}
+
+.agy-running-box {
+    background-color: rgba(59, 130, 246, 0.10);
+    border: 1px solid rgba(96, 165, 250, 0.28);
+    border-radius: 8px;
+    padding: 7px 9px;
+    spacing: 4px;
+}
+
+.agy-running-header {
+    spacing: 5px;
+}
+
+.agy-running-dot {
+    color: #34d399;
+    font-size: 9px;
+}
+
+.agy-running-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #93c5fd;
+}
+
+.agy-running-item {
+    spacing: 6px;
+}
+
+.agy-running-name {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #e2e8f0;
+}
+
+.agy-running-model {
+    font-family: monospace;
+    font-size: 9.5px;
+    color: #94a3b8;
+}

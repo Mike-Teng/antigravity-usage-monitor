@@ -19,6 +19,9 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 10) {
             headerView
             contentView
+            if viewModel.runningTaskCount > 0 {
+                RunningTasksSectionView(snapshot: viewModel.runningSessions)
+            }
             if viewModel.showStats {
                 TranscriptAnalyticsSectionView(viewModel: viewModel)
             }
@@ -363,6 +366,51 @@ private struct BucketRowView: View {
                 .frame(width: 46, alignment: .trailing)
         }
         .help(bucket.formatTooltip())
+    }
+}
+
+private struct RunningTasksSectionView: View {
+    let snapshot: RunningSessionsSnapshot
+
+    private let activeBlue = Color(red: 96 / 255, green: 165 / 255, blue: 250 / 255)
+    private let okGreen = Color(red: 52 / 255, green: 211 / 255, blue: 153 / 255)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(okGreen)
+                    .frame(width: 6, height: 6)
+                Text(snapshot.count == 1 ? "1 Running Task" : "\(snapshot.count) Running Tasks")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(Color(red: 147 / 255, green: 197 / 255, blue: 253 / 255))
+                Spacer()
+            }
+
+            ForEach(Array(snapshot.sessions.prefix(4))) { session in
+                HStack(spacing: 6) {
+                    Text(session.title)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(Color(red: 226 / 255, green: 232 / 255, blue: 240 / 255))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer()
+                    Text(session.model)
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundColor(Color(red: 148 / 255, green: 163 / 255, blue: 184 / 255))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(activeBlue.opacity(0.10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(activeBlue.opacity(0.28), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 

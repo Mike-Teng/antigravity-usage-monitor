@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-22
+
+### Added
+- **Live Running Tasks Badge & Active Sessions Strip**: Automatically switches the `16×16` macOS Menu Bar & Ubuntu GNOME Top Bar icon to a centered task-count badge (`1`–`9`, `9+`) with a quota-severity border whenever Antigravity sessions are actively running (reverting to the original icon when idle), and displays an in-card **Running Tasks** section showing each active turn's latest prompt and model.
+- **macOS Demo Tasks Preview Flag**: Added `--demo-tasks <N>` CLI flag to preview active task badges (`1`–`9`, `9+`) in demo mode.
+
+### Performance
+- **Lightweight O(1) Transcript Detection**: Replaced full-file reads during 8-second running-session polls with bounded Head (`16 KB`) + Tail (`128 KB`) file slicing and `(conversationId, mtime, size)` in-memory caching, reducing I/O by 88–99% (12–400× faster with 0-byte warm cache hits).
+
 ## [2.2.1] - 2026-12-18
 
 ### Added
@@ -50,7 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Initial Ubuntu GTK4 Floating Widget**: Standalone GTK4 floating quota monitor with Wayland-safe proportional drag resizing and `--autostart` support.
 - **Packaging & Release Workflow**: Initial `.deb` packaging script and GitHub Release automation.
 
-[Unreleased]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.2.1...HEAD
+[Unreleased]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Mike-Teng/antigravity-usage-monitor/compare/v2.0.0...v2.1.0
